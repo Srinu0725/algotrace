@@ -1,0 +1,24 @@
+name: Language validation
+on: [push, pull_request, workflow_dispatch]
+permissions:
+  contents: read
+jobs:
+  native:
+    runs-on: ubuntu-latest
+    timeout-minutes: 20
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 22
+      - uses: actions/setup-java@v4
+        with:
+          distribution: temurin
+          java-version: 17
+      - run: node internal/js-tracer/test.cjs
+      - run: python3 -m unittest discover -s internal/compiled-tracer -p 'test_*.py' -v
+      - run: npm ci --prefix frontend
+      - run: npm run lint --prefix frontend && npm run build --prefix frontend
+      - run: docker build -t algotrace-compiled-tracer:dev internal/compiled-tracer
+      - run: docker build -t algotrace-javascript:dev internal/js-tracer
+      - run: python3 scripts/runtime_smoke.py

@@ -1,4 +1,3 @@
-
 :root {
   font-family: Inter, -apple-system, BlinkMacSystemFont,
     "Segoe UI", sans-serif;
@@ -2143,3 +2142,50 @@ button:focus-visible,
     transition: none;
   }
 }
+
+.array-read { outline: 2px solid #eab308; outline-offset: 2px; }
+.semantic-operations { max-height: 180px; overflow: auto; font-size: 12px; line-height: 1.6; }
+
+.array-write { outline: 2px solid #f97316; outline-offset: 2px; }
+.array-bar { transition: height 160ms ease, background-color 160ms ease; }
+.algorithm-stats { font-weight: 600; margin-bottom: 8px; }
+@media (prefers-reduced-motion: reduce) { .array-bar { transition: none; } }
+
+.algorithm-example-select { max-width: 180px; padding: 7px; border: 1px solid #64748b; border-radius: 6px; background: #17263d; color: #fff; }
+
+/* Release 2 workspace tools */
+.workspace-tools,.workspace-notice { display:flex; align-items:center; flex-wrap:wrap; gap:8px; padding:8px 12px; border-bottom:1px solid #303744; flex-shrink:0; font-size:12px; }
+.workspace-tools button,.workspace-tools select,.workspace-notice button,.library-panel button,.library-panel input { color:inherit; background:#202733; border:1px solid #414b5b; border-radius:5px; padding:6px 9px; font:inherit; }
+.workspace-tools button:disabled,.library-panel button:disabled { opacity:.45; cursor:not-allowed; }
+.library-overlay { position:fixed; inset:0; background:#0009; z-index:1000; display:flex; justify-content:center; align-items:center; padding:16px; }
+.library-panel { width:min(720px,100%); max-height:85vh; overflow:auto; background:#151b25; color:#e4e8ef; border:1px solid #414b5b; border-radius:12px; padding:20px; }
+.library-panel header,.library-panel form,.library-record div { display:flex; gap:8px; flex-wrap:wrap; align-items:center; }
+.library-panel header { justify-content:space-between; }
+.library-panel h3 { margin:18px 0 8px; }
+.library-panel p,.library-panel small { color:#aab5c5; font-size:13px; }
+.library-record { display:grid; gap:8px; padding:12px; border:1px solid #303744; border-radius:6px; margin:8px 0; }
+.library-record pre { white-space:pre-wrap; overflow-wrap:anywhere; font-size:12px; }
+
+.workspace-tools {position:relative;} .workspace-settings {position:absolute;top:100%;left:90px;z-index:50;display:flex;flex-direction:column;gap:8px;padding:12px;background:#151b25;border:1px solid #414b5b;border-radius:8px;box-shadow:0 8px 24px #0008;}
+
+/* Live algorithm context */
+.live-variable-strip { padding: 8px 12px; border-bottom: 1px solid #293344; flex-shrink: 0; }
+.live-variable-strip > strong { font-size: 12px; }
+.live-variable-list { display: flex; gap: 6px; flex-wrap: wrap; max-height: 110px; overflow: auto; margin-top: 6px; }
+.live-variable { display: flex; flex-direction: column; gap: 3px; border: 1px solid #374151; border-radius: 6px; padding: 5px 9px; min-width: 54px; max-width: 180px; font-size: 12px; }
+.live-variable code, .live-variable small { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.live-variable.variable-changed { border-color: #f59e0b; background: #f59e0b18; }
+.array-marker-controls { display: flex; flex-wrap: wrap; gap: 12px; align-items: center; font-size: 12px; margin: 8px 0; }
+.array-pointer-label { color: #67e8f9; font-size: 11px; font-weight: 600; min-height: 16px; text-align: center; }
+.array-outside { opacity: .38; }
+
+/* Shared recursion viewport and readable controls. */
+.adaptive-card.recursion-wide { grid-column: 1 / -1; }
+.recursion-canvas { height: clamp(220px, 36vh, 420px); min-height: 0; overscroll-behavior: contain; }
+.recursion-zoom { flex-wrap: wrap; }
+.recursion-zoom .tree-follow-label { width: auto; min-width: 0; white-space: nowrap; }
+.tree-fit-button { border: 1px solid #334155; border-radius: 5px; padding: 5px 9px; background: #161e2b; color: #e2e8f0; cursor: pointer; white-space: nowrap; }
+.recursion-node-label { font-size: 13px; }
+.recursion-node-status { font-size: 12px; }
+.auto-follow-button { display: inline-flex; align-items: center; gap: 6px; padding: 6px 10px; border: 1px solid #334155; border-radius: 6px; background: #161e2b; color: #94a3b8; cursor: pointer; }
+.auto-follow-button.active { color: #bfdbfe; border-color: #3b82f6; background: #172b49; }

@@ -48,6 +48,7 @@ const (
 
 type Job struct {
 	ID              string    `json:"id"`
+	Language        string    `json:"language,omitempty"`
 	Code            string    `json:"code"`
 	Mode            string    `json:"mode"`
 	Status          string    `json:"status"`
@@ -143,6 +144,25 @@ func (m *Manager) Submit(j Job) error {
 	m.mu.Lock()
 	defer m.mu.Unlock()
 
+	// Bound retained terminal jobs without evicting active subscriptions.
+	for id, old := range m.store {
+		if IsTerminalStatus(old.Status) && len(m.subscribers[id]) == 0 && time.Since(old.UpdatedAt) > time.Hour {
+			delete(m.store, id)
+			if data, ok := m.traces[id]; ok {
+				m.traceBytes -= len(data)
+				delete(m.traces, id)
+				for i, key := range m.traceOrder {
+					if key == id {
+						m.traceOrder = append(m.traceOrder[:i], m.traceOrder[i+1:]...)
+						break
+					}
+				}
+			}
+		}
+	}
+	if len(m.store) >= 500 {
+		return errors.New("job retention capacity reached")
+	}
 	if m.closed {
 		return errors.New("job manager is shutting down")
 	}
@@ -186,6 +206,7 @@ func (m *Manager) Submit(j Job) error {
 	// Execution metadata is initialized by the manager.
 	j = Job{
 		ID:        j.ID,
+		Language:  j.Language,
 		Code:      j.Code,
 		Mode:      j.Mode,
 		Status:    StatusQueued,
@@ -724,4 +745,8 @@ func (m *Manager) Shutdown(ctx context.Context) error {
 	case <-ctx.Done():
 		return ctx.Err()
 	}
+}
+
+func (m *Manager) StartLanguageWorkers(count int, execute JobExecutionFunc) error {
+	return m.startWorkers(count, execute, true)
 }

@@ -20,6 +20,7 @@ import {
 interface Props {
   tree: CallTreeState
   topology?: CallTreeState
+  follow?: boolean
   onSelectStep: (step: number) => void
 }
 
@@ -29,7 +30,7 @@ interface PositionedNode {
   y: number
 }
 
-const NODE_WIDTH = 180
+const NODE_WIDTH = 220
 const NODE_HEIGHT = 68
 const HORIZONTAL_GAP = 32
 const VERTICAL_GAP = 55
@@ -119,30 +120,31 @@ export default function RecursionTree({
   tree,
   onSelectStep,
   topology,
+  follow = true,
 }: Props) {
   const [zoom, setZoom] = useState(1)
 
   const canvas = useRef<HTMLDivElement>(null)
-  const [follow, setFollow] = useState(true)
   const layoutTree = topology ?? tree
   const fullLayout = useMemo(() => createLayout(layoutTree), [layoutTree])
   const layout = useMemo(() => {
     const current = new Map(tree.nodes.map(node => [node.id, node]))
-    return { ...fullLayout, nodes: fullLayout.nodes.flatMap(item => {
+    const nodes = fullLayout.nodes.flatMap(item => {
       const node = current.get(item.node.id)
       return node ? [{ ...item, node }] : []
-    }) }
+    })
+    return { nodes, width: Math.max(320, ...nodes.map(n => n.x + NODE_WIDTH / 2 + PADDING)), height: Math.max(220, ...nodes.map(n => n.y + NODE_HEIGHT + PADDING)) }
   }, [fullLayout, tree])
   useLayoutEffect(() => {
     const viewport = canvas.current
-    const active = layout.nodes.find(item => item.node.id === tree.activeId)
+    const active = layout.nodes.find(item => item.node.id === tree.activeId) ?? layout.nodes.find(item => item.node.id === tree.roots[0])
     if (!follow || !viewport || !active) return
     const left = (active.x - NODE_WIDTH / 2) * zoom
     const top = active.y * zoom
     if (left < viewport.scrollLeft || left + NODE_WIDTH * zoom > viewport.scrollLeft + viewport.clientWidth || top < viewport.scrollTop || top + NODE_HEIGHT * zoom > viewport.scrollTop + viewport.clientHeight) {
-      viewport.scrollTo({ left: Math.max(0, left - 20), top: Math.max(0, top - 20) })
+      viewport.scrollTo({ left: Math.max(0, left - (viewport.clientWidth - NODE_WIDTH * zoom) / 2), top: Math.max(0, top - (viewport.clientHeight - NODE_HEIGHT * zoom) / 2) })
     }
-  }, [layout, tree.activeId, zoom, follow])
+  }, [layout, tree.activeId, tree.roots, zoom, follow])
 
   const positions = new Map(
     layout.nodes.map(item => [
@@ -217,8 +219,8 @@ export default function RecursionTree({
       </div>
 
       <div className="recursion-zoom">
-        <button className="icon-button" onClick={() => setFollow(value => !value)}>{follow ? 'Follow on' : 'Follow off'}</button>
-        <button className="icon-button" onClick={() => { if (canvas.current) setZoom(Math.max(0.1, Math.min(1, canvas.current.clientWidth / layout.width, canvas.current.clientHeight / layout.height))) }}>Fit</button>
+        <span className="tree-follow-label">Follow {follow ? 'on' : 'off'}</span>
+        <button className="tree-fit-button" onClick={() => { if (canvas.current) { const visible = layout.nodes; const w = Math.max(320, ...visible.map(n => n.x + NODE_WIDTH / 2 + PADDING)); const h = Math.max(220, ...visible.map(n => n.y + NODE_HEIGHT + PADDING)); setZoom(Math.max(0.05, Math.min(1, canvas.current.clientWidth / w, canvas.current.clientHeight / h))); canvas.current.scrollTo(0, 0) } }}>Fit visible calls</button>
       </div>
       <div className="recursion-canvas" ref={canvas}>
         <svg
@@ -269,7 +271,7 @@ export default function RecursionTree({
 
             const description =
               node.status === 'returned'
-                ? `Returned: ${formatValue(
+                ? node.returnValue === undefined ? 'Exited · value unavailable' : `Returned: ${formatValue(
                     node.returnValue,
                   )}`
                 : node.status === 'unwound'
@@ -316,8 +318,8 @@ export default function RecursionTree({
                   textAnchor="middle"
                   className="recursion-node-label"
                 >
-                  {call.length > 23
-                    ? `${call.slice(0, 20)}...`
+                  {call.length > 30
+                    ? `${call.slice(0, 27)}...`
                     : call}
                 </text>
 

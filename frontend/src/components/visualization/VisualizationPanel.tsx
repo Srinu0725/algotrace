@@ -1,3 +1,5 @@
+import type { CollectionOperation } from '../../types/execution'
+import CollectionVisualizer from './CollectionVisualizer'
 import BinaryTreeVisualizer from './BinaryTreeVisualizer'
 import { useMemo } from 'react'
 
@@ -61,6 +63,24 @@ export default function VisualizationPanel() {
   const previousEvent =
     trace?.events[currentStep - 1]
 
+  const algorithmTotals = useMemo(() => {
+    const counts = { read: 0, write: 0, comparison: 0, swaps: 0, dropped: 0 }
+    return (trace?.events ?? []).map((step, i, all) => {
+      for (const op of step.semantic_operations ?? []) counts[op.kind]++
+      counts.dropped += step.semantic_dropped ?? 0
+      for (const [id, obj] of Object.entries(step.objects ?? {})) {
+        const old = all[i - 1]?.objects?.[id]
+        if (!old || obj.type !== 'list' || old.type !== 'list' || obj.collection_size !== old.collection_size || obj.collection_size !== Object.keys(obj.attributes).length || old.collection_size !== Object.keys(old.attributes).length) continue
+        const keys = Object.keys(obj.attributes)
+        const scalar = (v: unknown) => v === null || ['number','string','boolean'].includes(typeof v)
+        if (!keys.every(k => scalar(obj.attributes[k]) && scalar(old.attributes[k]))) continue
+        const changed = keys.filter(k => obj.attributes[k] !== old.attributes[k])
+        if (changed.length === 2 && obj.attributes[changed[0]] === old.attributes[changed[1]] && obj.attributes[changed[1]] === old.attributes[changed[0]]) counts.swaps++
+      }
+      return { ...counts }
+    })
+  }, [trace])
+
   const structures = useMemo(
     () => event
       ? detectStructures(event, previousEvent)
@@ -101,6 +121,17 @@ const timelineFrame = getTimelineFrame(
   currentStep,
 )
 
+  const operationHistory = useMemo(() => {
+    const index = new Map<string, {step:number; operation:CollectionOperation}[]>()
+    for (const [step, snapshot] of (trace?.events ?? []).entries()) {
+      for (const operation of snapshot.operations ?? []) {
+        const items = index.get(operation.object_id) ?? []
+        items.push({step,operation})
+        index.set(operation.object_id,items)
+      }
+    }
+    return index
+  }, [trace])
   const retained = useMemo(() => {
     const result = new Map<string, { structure: ReturnType<typeof detectStructures>[number]; step: number }>()
     const seen = new Set(structures.map(item => item.id))
@@ -141,7 +172,7 @@ const timelineFrame = getTimelineFrame(
               <h3>Ready to visualize</h3>
 
               <p>
-                Write Python code and click Visualize.
+                Write code and click Visualize.
               </p>
 
               {error && <p>{error}</p>}
@@ -168,6 +199,16 @@ const timelineFrame = getTimelineFrame(
   const changes = event.changes ?? []
 
   const items: VisualizationItem[] = []
+  const semantic = event.semantic_operations ?? []
+  const totals = algorithmTotals[currentStep]
+  if (totals && (totals.read || totals.write || totals.comparison || totals.swaps || totals.dropped)) {
+    items.push({id:'semantic-operations', title:'Observed algorithm operations', activity:'modified', content:<div className="semantic-operations">
+      <div className="algorithm-stats">Comparisons: {totals.comparison} | Reads: {totals.read} | Writes: {totals.write} | Inferred swaps: {totals.swaps}</div>
+      <small>Observed counts only; Augmented assignments, slices and some Python constructs are not instrumented. {totals.dropped ? `${totals.dropped} operations omitted.` : ''}</small>
+      {semantic.map((op,i) => <div key={i}>Line {op.line}: {op.kind !== 'comparison' ? `${op.kind === 'read' ? 'Read' : 'Write'} index ${op.index} (${op.object_id})` : `${JSON.stringify(op.left)} ${op.operator} ${JSON.stringify(op.right)}${op.result === undefined ? '' : ` = ${op.result}`}`}</div>)}
+      {Boolean(event.semantic_dropped) && <div>Additional operations omitted by trace limit.</div>}
+    </div>})
+  }
 
   for (const structure of [...structures, ...Array.from(retained.values(), item => ({ ...item.structure, activity: 'unchanged' as const }))]) {
     const retainedStep = retained.get(structure.id)?.step
@@ -177,13 +218,16 @@ const timelineFrame = getTimelineFrame(
       case 'array':
         items.push({
           id: structure.id,
-          title: `Array — ${structure.name}${label}`,
-          activity: structure.activity,
+          title: `Array - ${structure.name}${label}`,
+          activity: retainedStep === undefined && semantic.some(op => op.object_id === structure.id.slice(6)) && structure.activity === "unchanged" ? "active" : structure.activity,
           content: (
             <ArrayVisualizer
               name={structure.name}
               values={structure.values}
               changes={structureChanges}
+              variables={retainedStep === undefined ? variables : {}}
+              writes={retainedStep === undefined ? semantic.filter(op => op.kind === "write" && op.object_id === structure.id.slice(6)) : []}
+              reads={retainedStep === undefined ? (event.semantic_operations ?? []).filter(op => op.kind === "read" && op.object_id === structure.id.slice(6)) : []}
             />
           ),
         })
@@ -192,22 +236,27 @@ const timelineFrame = getTimelineFrame(
       case 'matrix':
         items.push({
           id: structure.id,
-          title: `Matrix — ${structure.name}${label}`,
+          title: `Matrix - ${structure.name}${label}`,
           activity: structure.activity,
           content: (
             <MatrixVisualizer
               name={structure.name}
               values={structure.values}
               changes={structureChanges}
+              accesses={retainedStep === undefined ? semantic.flatMap(op => {
+                const matrix = event.objects?.[structure.id.slice(7)]
+                if (!matrix || op.index === undefined || op.kind === 'comparison') return []
+                return Object.entries(matrix.attributes).flatMap(([row, ref]) => ref && typeof ref === 'object' && !Array.isArray(ref) && ref.$ref === op.object_id ? [{row: Number(row), col: op.index!, kind: op.kind}] : [])
+              }) : []}
             />
           ),
         })
         break
 
-      case 'linked-list':
+      case 'linked-list' :
         items.push({
           id: structure.id,
-          title: `Linked List — ${structure.name}${label}`,
+          title: `Linked List - ${structure.name}${label}`,
           activity: structure.activity,
           content: (
             <LinkedListVisualizer
@@ -217,10 +266,19 @@ const timelineFrame = getTimelineFrame(
         })
         break
 
+      case 'graph':
+      case 'stack':
+      case 'queue':
+      case 'deque':
+      case 'heap':
+      case 'map':
+      case 'set':
+        items.push({id:structure.id,title:`${structure.type.toUpperCase()} — ${structure.name}${label}`,activity:structure.activity,content:<CollectionVisualizer currentVertex={retainedStep === undefined && typeof variables.algotrace_vertex === 'string' ? variables.algotrace_vertex : undefined} visitedVertices={retainedStep === undefined && Array.isArray(variables.algotrace_visited) ? variables.algotrace_visited.filter((v): v is string => typeof v === 'string') : []} history={(operationHistory.get(structure.id.slice(11)) ?? []).filter(item=>item.step<=currentStep)} onSeek={seekFromVisualization} data={retainedStep === undefined ? structure : {...structure, operations: [], added: [], modified: [], removed: []}}/>})
+        break
       case 'binary-tree':
         items.push({
           id: structure.id,
-          title: `Binary Tree — ${structure.name}${label}`,
+          title: `Binary Tree - ${structure.name}${label}`,
           activity: structure.activity,
           content: <BinaryTreeVisualizer data={retainedStep === undefined ? structure : { ...structure, nodes: structure.nodes.map(node => ({ ...node, changed: false })) }} />,
         })
@@ -260,12 +318,13 @@ const timelineFrame = getTimelineFrame(
     items.push({
       id: 'recursion',
       title: 'Recursion Tree',
-      activity: recursiveActivity
+      activity: (recursiveActivity || recursiveTree.activeId !== null)
         ? 'active'
         : 'unchanged',
 
-      content: (
+      content: (follow: boolean) => (
         <RecursionTree
+          follow={follow}
           tree={recursiveTree}
           onSelectStep={seekFromVisualization}
           topology={fullRecursiveTree}
@@ -283,7 +342,7 @@ const timelineFrame = getTimelineFrame(
   )
 
   const activeId =
-      recursiveActivity
+      (recursiveActivity || recursiveTree.activeId !== null)
         ? 'recursion'
         : items.find(
             item =>
@@ -343,6 +402,15 @@ const timelineFrame = getTimelineFrame(
         </div>
       )}
 
+      <section className="live-variable-strip" aria-label="Live scalar variables">
+        <strong>Live variables · step {currentStep + 1}</strong>
+        <div className="live-variable-list">
+          {Object.entries(variables).filter(([,v]) => v !== '<function>' && (v === null || typeof v !== 'object')).map(([name,value]) => {
+            const change = changes.find(c => c.name === name)
+            return <div key={name} className={`live-variable ${change ? 'variable-changed' : ''}`} title={JSON.stringify(value)}><strong>{name}</strong><code>{JSON.stringify(value)}</code>{change?.old_value !== undefined && <small>Previous: {JSON.stringify(change.old_value)}</small>}</div>
+          })}
+        </div>
+      </section>
       {/* Main multi-structure canvas */}      
       <AdaptiveLayout
         key={`layout-${jobId}`}
@@ -406,7 +474,7 @@ const timelineFrame = getTimelineFrame(
               {changes.map((change, index) => (
                 <div key={`${change.name}-${index}`}>
                   <code>{change.name}</code>
-                  {' — '}
+                  {' - '}
                   {change.type.replaceAll('_', ' ')}
                 </div>
               ))}

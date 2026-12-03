@@ -30,7 +30,8 @@ export interface ExecuteResponse {
 }
 
 export interface Job {
-  job_id: string
+  id: string
+  language?: string
   code: string
   mode: ExecutionMode
   status: JobStatus
@@ -99,11 +100,31 @@ export interface ObjectReference {
 }
 
 export interface ObjectSnapshot {
+  semantic_kind?: string
+  collection_size?: number
   type: string
   attributes: Record<string, JsonValue>
 }
 
+export interface CollectionOperation { object_id: string; method: string; line: number }
+
+export interface SemanticOperation {
+  kind: 'read' | 'comparison' | 'write'
+  old_value?: JsonValue
+  new_value?: JsonValue
+  line: number
+  object_id?: string
+  index?: number
+  operator?: string
+  left?: JsonValue
+  right?: JsonValue
+  result?: boolean
+}
+
 export interface TraceEvent {
+  semantic_operations?: SemanticOperation[]
+  semantic_dropped?: number
+  operations?: CollectionOperation[]
   step: number
   line: number
   event: string

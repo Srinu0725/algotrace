@@ -266,7 +266,7 @@ export default function LinkedListVisualizer({
                   textAnchor="middle"
                 >
                   {value.length > 9
-                    ? `${value.slice(0, 8)}â€¦`
+                    ? `${value.slice(0, 8)}...`
                     : value}
                 </text>
 
@@ -317,7 +317,7 @@ export default function LinkedListVisualizer({
                   textAnchor="middle"
                 >
                   {label.length > 20
-                    ? `${label.slice(0, 19)}â€¦`
+                    ? `${label.slice(0, 19)}...`
                     : label}
                 </text>
 
@@ -333,11 +333,11 @@ export default function LinkedListVisualizer({
       </div>
 
       <div className="ll-legend">
-        <span>â— Existing node</span>
+        <span>● Existing node</span>
         <span className="ll-legend-changed">
-          â— Created / modified
+          ● Created / modified
         </span>
-        <span>â†’ Pointer</span>
+        <span>→ Pointer</span>
       </div>
     </section>
   )

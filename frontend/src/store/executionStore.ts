@@ -1,3 +1,4 @@
+import type { SavedRun } from '../utils/workspaceStorage'
 
 import { create } from 'zustand'
 
@@ -33,7 +34,8 @@ interface ExecutionState {
 }
 
 interface ExecutionStore extends ExecutionState {
-  run: (code: string) => Promise<void>
+  run: (code: string, language?: string) => Promise<void>
+  restore: (record: SavedRun) => void
   reset: () => void
   setStep: (step: number) => void
   nextStep: () => void
@@ -74,7 +76,7 @@ export const useExecutionStore = create<ExecutionStore>(
   (set, get) => ({
     ...initialState,
 
-    run: async (code: string) => {
+    run: async (code: string, language = "python") => {
       if (get().isExecuting) return
 
       if (!code.trim()) {
@@ -205,6 +207,7 @@ export const useExecutionStore = create<ExecutionStore>(
           code,
           'trace',
           signal,
+          language,
         )
 
         if (signal.aborted) return
@@ -245,6 +248,12 @@ export const useExecutionStore = create<ExecutionStore>(
       } catch (error) {
         handleError(error)
       }
+    },
+
+    restore: (record) => {
+      if (get().isExecuting) return
+      cleanup()
+      set({...initialState, jobId: record.id, job: record.job, trace: record.trace, executedCode: record.code, status: record.job.status, error: record.error})
     },
 
     reset: () => {

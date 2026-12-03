@@ -14,9 +14,9 @@ import (
 )
 
 const (
-	executionTimeout = 5 * time.Second
+	executionTimeout      = 5 * time.Second
 	traceExecutionTimeout = 20 * time.Second
-	cleanupTimeout   = 5 * time.Second
+	cleanupTimeout        = 5 * time.Second
 
 	maxStdoutBytes = 1 * 1024 * 1024
 	maxStderrBytes = 1 * 1024 * 1024
@@ -183,6 +183,16 @@ func dockerArguments(
 		image,
 	}
 
+	if image == "algotrace-compiled:dev" || image == "algotrace-compiled-tracer:dev" {
+		for i, a := range args {
+			if strings.HasPrefix(a, "--tmpfs=") {
+				args[i] = "--tmpfs=/tmp:rw,exec,nosuid,nodev,size=64m"
+			}
+			if a == "--memory=128m" {
+				args[i] = "--memory=512m"
+			}
+		}
+	}
 	return append(args, command...)
 }
 
@@ -212,7 +222,7 @@ func runContainer(
 	}
 
 	timeout := executionTimeout
-	if image == tracerImage {
+	if image == "algotrace-javascript:dev" || image == tracerImage || (image == "algotrace-compiled:dev" || image == "algotrace-compiled-tracer:dev") {
 		timeout = traceExecutionTimeout
 	}
 	ctx, cancel := context.WithTimeout(
@@ -361,7 +371,7 @@ func decodeTraceResponse(
 
 	if strings.TrimSpace(output) == "" {
 		return nil, errors.New(
-			"Python tracer returned an empty response",
+			"Tracer returned an empty response",
 		)
 	}
 
@@ -372,7 +382,7 @@ func decodeTraceResponse(
 		&trace,
 	); err != nil {
 		return nil, fmt.Errorf(
-			"invalid Python trace response: %w",
+			"invalid trace response: %w",
 			err,
 		)
 	}
@@ -433,10 +443,15 @@ func decodeTraceResponse(
 // the containerized tracing engine.
 func RunPythonTrace(code string) (TracedResult, error) {
 
+	return runTraceImage(code, tracerImage)
+}
+
+func runTraceImage(code, image string, command ...string) (TracedResult, error) {
 	execution, err := runContainer(
 		code,
-		tracerImage,
+		image,
 		maxTraceResponseBytes,
+		command...,
 	)
 
 	result := TracedResult{
@@ -458,7 +473,7 @@ func RunPythonTrace(code string) (TracedResult, error) {
 
 	if execution.ExitCode != 0 {
 		return result, fmt.Errorf(
-			"Python tracer exited with code %d: %s",
+			"Tracer exited with code %d: %s",
 			execution.ExitCode,
 			execution.Stderr,
 		)
@@ -479,6 +494,9 @@ func RunPythonTrace(code string) (TracedResult, error) {
 	}
 
 	result.Trace = trace
+	if trace.Status == "failed" && result.ExitCode == 0 {
+		result.ExitCode = 1
+	}
 
 	return result, nil
 }

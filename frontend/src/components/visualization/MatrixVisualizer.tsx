@@ -15,6 +15,7 @@ interface Props {
   name: string
   values: JsonValue[][]
   changes: VariableChange[]
+  accesses?: {row:number; col:number; kind:string}[]
 }
 
 const MAX_ROWS = 50
@@ -24,6 +25,7 @@ export default function MatrixVisualizer({
   name,
   values,
   changes,
+  accesses = [],
 }: Props) {
   const [cellSize, setCellSize] = useState(46)
 
@@ -192,6 +194,8 @@ export default function MatrixVisualizer({
                         key={colIndex}
                         className={[
                           'matrix-cell',
+                          accesses.some(a => a.row === rowIndex && a.col === colIndex && a.kind === 'read') ? 'array-read' : '',
+                          accesses.some(a => a.row === rowIndex && a.col === colIndex && a.kind === 'write') ? 'array-write' : '',
                           changed ? 'changed' : '',
                           !exists ? 'missing' : '',
                         ].join(' ')}

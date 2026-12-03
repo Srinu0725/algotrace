@@ -1,0 +1,5 @@
+# Unified visualization validation build
+
+This is not a production-certified release. Based on unified checkpoint, adds V8 Map/Set snapshots, JDK ArrayList snapshots, experimental GDB struct pointer graph, native CI and Docker smoke tests. C/C++ addresses may be reused and uninitialized or dangling pointers cannot be reliably distinguished; do not treat their identity as lifetime-stable. Java ArrayList inspection depends on JDK layout; boxed values are not yet unboxed. JS Map keys are serialized labels, not a lossless key representation. No exact cross-language semantic operations or STL support. Existing Docker isolation is insufficient for hostile public code; do not expose publicly. PostgreSQL persistence, cancellation, authentication and stronger isolation remain outstanding.
+
+Local tests: Python 44 passed, JS 5 scenarios passed, Java 2 passed. GDB/Docker unavailable; Go local 1.23.2 is below project 1.26.10; frontend dependencies not installed. CI workflow added but not run here. Run scripts/runtime_smoke.py after building images; any failure blocks release. The smoke suite is not full parity coverage.

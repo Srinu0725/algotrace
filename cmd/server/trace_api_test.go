@@ -725,7 +725,7 @@ func TestGetEvictedTrace(t *testing.T) {
 		t.Fatal(err)
 	}
 
-	handler := newHandler(manager)
+	handler := newRoutes(manager)
 
 	first := submitAPIJob(
 		t,

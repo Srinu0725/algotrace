@@ -29,17 +29,41 @@ type TraceException struct {
 // ObjectSnapshot represents a Python object observed
 // during a recorded execution step.
 type ObjectSnapshot struct {
-	Type       string                     `json:"type"`
-	Attributes map[string]json.RawMessage `json:"attributes"`
+	SemanticKind   string                     `json:"semantic_kind,omitempty"`
+	CollectionSize *int                       `json:"collection_size,omitempty"`
+	Type           string                     `json:"type"`
+	Attributes     map[string]json.RawMessage `json:"attributes"`
 }
 
 // TraceEvent represents a single recorded execution step.
-type TraceEvent struct {
-	Step     int    `json:"step"`
+type CollectionOperation struct {
+	ObjectID string `json:"object_id"`
+	Method   string `json:"method"`
 	Line     int    `json:"line"`
-	Event    string `json:"event"`
-	Function string `json:"function"`
-	Depth    int    `json:"depth"`
+}
+
+type SemanticOperation struct {
+	Kind     string          `json:"kind"`
+	Line     int             `json:"line"`
+	ObjectID string          `json:"object_id,omitempty"`
+	Index    *int            `json:"index,omitempty"`
+	Operator string          `json:"operator,omitempty"`
+	Left     json.RawMessage `json:"left,omitempty"`
+	Right    json.RawMessage `json:"right,omitempty"`
+	Result   *bool           `json:"result,omitempty"`
+	OldValue json.RawMessage `json:"old_value,omitempty"`
+	NewValue json.RawMessage `json:"new_value,omitempty"`
+}
+
+type TraceEvent struct {
+	SemanticOperations []SemanticOperation   `json:"semantic_operations,omitempty"`
+	SemanticDropped    int                   `json:"semantic_dropped,omitempty"`
+	Operations         []CollectionOperation `json:"operations,omitempty"`
+	Step               int                   `json:"step"`
+	Line               int                   `json:"line"`
+	Event              string                `json:"event"`
+	Function           string                `json:"function"`
+	Depth              int                   `json:"depth"`
 
 	CallStack []string `json:"call_stack"`
 

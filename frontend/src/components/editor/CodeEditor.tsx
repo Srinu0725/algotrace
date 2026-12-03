@@ -19,15 +19,19 @@ import {
 } from '../../store/executionStore'
 
 interface CodeEditorProps {
+  language?: string
   code: string
   onChange: (code: string) => void
+  fontSize?: number
   readOnly?: boolean
 }
 
 export default function CodeEditor({
+  language = "python",
   code,
   onChange,
   readOnly = false,
+  fontSize = 15,
 }: CodeEditorProps) {
   const [editorInstance, setEditorInstance] =
     useState<editor.IStandaloneCodeEditor | null>(
@@ -123,7 +127,7 @@ export default function CodeEditor({
     <div className="code-editor">
       <Editor
         height="100%"
-        language="python"
+        language={language}
         theme="vs-dark"
         value={code}
         onMount={handleMount}
@@ -133,7 +137,7 @@ export default function CodeEditor({
         options={{
           readOnly,
 
-          fontSize: 15,
+          fontSize,
 
           fontFamily:
             "'Cascadia Code', Consolas, monospace",

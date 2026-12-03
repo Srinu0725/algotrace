@@ -13,6 +13,9 @@ export type VisualizationType =
   | 'stack'
   | 'queue'
   | 'heap'
+  | 'deque'
+  | 'map'
+  | 'set'
   | 'object'
 
 export type VisualizationMode =
@@ -93,7 +96,21 @@ export interface BinaryTreeVisualization extends VisualizationBase {
   irregular: boolean
 }
 
+export interface CollectionVisualization extends VisualizationBase {
+  type: 'stack' | 'queue' | 'deque' | 'heap' | 'map' | 'set' | 'graph'
+  entries: { key: string; value: JsonValue }[]
+  incomplete: boolean
+  edges: { from: string; to: string; weight?: JsonValue }[]
+  vertices: string[]
+  note: string
+  operations: { method: string; line: number }[]
+  added: string[]
+  removed: { key: string; value: JsonValue }[]
+  modified: string[]
+}
+
 export type VisualizationDescriptor =
+  | CollectionVisualization
   | BinaryTreeVisualization
   | ArrayVisualization
   | MatrixVisualization

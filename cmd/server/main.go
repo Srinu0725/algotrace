@@ -27,8 +27,9 @@ const maxRequestBody = 64 * 1024
 // --------------------------------------------------
 
 type ExecuteRequest struct {
-	Code string `json:"code"`
-	Mode string `json:"mode,omitempty"`
+	Language string `json:"language,omitempty"`
+	Code     string `json:"code"`
+	Mode     string `json:"mode,omitempty"`
 }
 
 type ExecuteResponse struct {
@@ -58,9 +59,9 @@ func runExecutor(code string) (jobs.ExecutionResult, error) {
 }
 
 // Converts structured Python traces into job results.
-func traceExecutor(code string) (jobs.ExecutionResult, error) {
+func traceExecutor(language, code string) (jobs.ExecutionResult, error) {
 
-	result, err := executor.RunPythonTrace(code)
+	result, err := executor.RunLanguageTrace(language, code)
 
 	execution := jobs.ExecutionResult{
 		ExitCode:        result.ExitCode,
@@ -95,11 +96,19 @@ func main() {
 
 	workerCount := 3
 
-	err := manager.StartWorkersWithTrace(
-		workerCount,
-		runExecutor,
-		traceExecutor,
-	)
+	err := manager.StartLanguageWorkers(workerCount, func(job jobs.Job) (jobs.ExecutionResult, error) {
+		if job.Language == "" {
+			job.Language = "python"
+		}
+		if job.Mode == jobs.ModeTrace {
+			return traceExecutor(job.Language, job.Code)
+		}
+		if job.Language == "python" {
+			return runExecutor(job.Code)
+		}
+		r, err := executor.RunLanguage(job.Language, job.Code)
+		return jobs.ExecutionResult{Stdout: r.Stdout, Stderr: r.Stderr, ExitCode: r.ExitCode, DurationMS: r.Duration.Milliseconds(), StdoutTruncated: r.StdoutTruncated, StderrTruncated: r.StderrTruncated, TimedOut: err == nil && r.ExitCode == -1}, err
+	})
 
 	if err != nil {
 		log.Fatalf(
@@ -108,8 +117,12 @@ func main() {
 		)
 	}
 
+	addr := os.Getenv("ALGOTRACE_ADDR")
+	if addr == "" {
+		addr = "127.0.0.1:8080"
+	}
 	server := &http.Server{
-		Addr:              "127.0.0.1:8080",
+		Addr:              addr,
 		Handler:           newHandler(manager),
 		ReadHeaderTimeout: 5 * time.Second,
 		ReadTimeout:       10 * time.Second,
@@ -128,9 +141,7 @@ func main() {
 
 	go func() {
 
-		log.Println(
-			"AlgoTrace server running on 127.0.0.1:8080",
-		)
+		log.Printf("AlgoTrace server running on %s", addr)
 
 		log.Printf(
 			"Started %d execution workers",
@@ -391,10 +402,18 @@ func executeHandler(
 			return
 		}
 
+		if req.Language == "" {
+			req.Language = "python"
+		}
+		if !executor.SupportsLanguage(req.Language) || (!executor.SupportsTrace(req.Language) && req.Mode == jobs.ModeTrace) {
+			http.Error(w, "Unsupported language or trace mode", http.StatusBadRequest)
+			return
+		}
 		now := time.Now()
 
 		job := jobs.Job{
 			ID:        uuid.NewString(),
+			Language:  req.Language,
 			Code:      req.Code,
 			Mode:      req.Mode,
 			Status:    jobs.StatusQueued,
@@ -602,7 +621,7 @@ func jobHandler(
 // ROUTE REGISTRATION
 // --------------------------------------------------
 
-func newHandler(
+func newRoutes(
 	manager *jobs.Manager,
 ) http.Handler {
 
@@ -629,3 +648,5 @@ func newHandler(
 
 	return mux
 }
+
+func newHandler(manager *jobs.Manager) http.Handler { return limitExecutions(newRoutes(manager)) }

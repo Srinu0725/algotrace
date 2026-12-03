@@ -1,8 +1,9 @@
 
-import { useRef, useState } from 'react'
+import { useEffect, useRef, useState } from 'react'
 import type { PointerEvent } from 'react'
 import { Link } from 'react-router-dom'
 import {
+  Settings,
   Code2,
   Play,
   Maximize2,
@@ -16,8 +17,14 @@ import {
 
 import { useExecutionStore } from '../../store/executionStore'
 
+import { algorithmExamples } from '../../utils/algorithmExamples'
+
 import CodeEditor from '../editor/CodeEditor'
 import VisualizationPanel from '../visualization/VisualizationPanel'
+
+import WorkspaceLibrary from './WorkspaceLibrary'
+import { readPreference, writePreference, saveRun, exportFile } from '../../utils/workspaceStorage'
+import type { SavedRun } from '../../utils/workspaceStorage'
 
 const DEFAULT_CODE = `# Bubble Sort
 
@@ -41,15 +48,22 @@ type PanelMode =
 export default function Workspace() {
   // Workspace state
 
-  const [code, setCode] = useState(DEFAULT_CODE)
+  const languages = {python:['Python 3.12','py'],javascript:['JavaScript','js'],c:['C','c'],cpp:['C++','cpp'],java:['Java 17','java']} as const
+  type Language = keyof typeof languages
+  const [language,setLanguage] = useState<Language>(()=>{const v=new URLSearchParams(window.location.hash.slice(1)).get('language')??readPreference('language','python');return Object.hasOwn({python:1,javascript:1,c:1,cpp:1,java:1},v)?v as Language:'python'})
+  const [settingsOpen,setSettingsOpen]=useState(false)
+  const [code, setCode] = useState(() => {
+    const shared = new URLSearchParams(window.location.hash.slice(1)).get('code')
+    return shared !== null && new TextEncoder().encode(shared).length <= 65536 ? shared : readPreference('draft', DEFAULT_CODE)
+  })
 
-  const [split, setSplit] = useState(50)
+  const [split, setSplit] = useState(() => Math.min(75, Math.max(25, Number(readPreference('split', 50)) || 50)))
 
   const [panelMode, setPanelMode] =
-    useState<PanelMode>('split')
+    useState<PanelMode>(() => { const mode = readPreference<PanelMode>('panel','split'); return ['split','editor','visualization'].includes(mode) ? mode : 'split' })
 
   const [showConsole, setShowConsole] =
-    useState(true)
+    useState(() => readPreference('console',true))
 
   const workspaceRef =
     useRef<HTMLDivElement>(null)
@@ -84,6 +98,39 @@ export default function Workspace() {
     (state) => state.isExecuting,
   )
 
+  const [libraryOpen,setLibraryOpen] = useState(false)
+  const [notice,setNotice] = useState('')
+  const [fontSize,setFontSize] = useState(() => Math.min(28,Math.max(10,Number(readPreference('font',15)) || 15)))
+  const fileInput = useRef<HTMLInputElement>(null)
+  const recorded = useRef(new Set<string>())
+  useEffect(() => {
+    writePreference('language',language)
+    const saved = writePreference('draft', code)
+    const timer = saved ? undefined : window.setTimeout(() => setNotice('Draft could not be saved; export your code.'), 0)
+    if (new URLSearchParams(window.location.hash.slice(1)).has('code')) window.history.replaceState(window.history.state,'',window.location.pathname+window.location.search)
+    return () => window.clearTimeout(timer)
+  },[code,language])
+  useEffect(() => {writePreference('split',split);writePreference('panel',panelMode);writePreference('console',showConsole);writePreference('font',fontSize)},[split,panelMode,showConsole,fontSize])
+  useEffect(() => {
+    const jobId = useExecutionStore.getState().jobId
+    if (!jobId || !job || isExecuting || recorded.current.has(jobId) || !['completed','failed','timed_out','limit_reached'].includes(job.status)) return
+    recorded.current.add(jobId)
+    void saveRun({id:jobId,job,trace,error,code:useExecutionStore.getState().executedCode,updated:Date.now()}).catch(e=>setNotice('History save failed: '+String(e)))
+  },[job,trace,error,isExecuting])
+  function openCode(value:string,lang?:string) {
+    if (isExecuting || (value !== code && !confirm('Replace current editor code?'))) return
+    updateCode(value);if(lang && Object.hasOwn(languages,lang)){reset();setLanguage(lang as Language)};setLibraryOpen(false)
+  }
+  function replay(record:SavedRun) {
+    if(isExecuting || (record.code!==code && !confirm('Replace current editor code?')))return
+    recorded.current.add(record.id);setCode(record.code);setLanguage((record.job.language??"python") as Language);useExecutionStore.getState().restore(record);setPanelMode('split');setLibraryOpen(false)
+  }
+  async function shareCode() {
+    if(!confirm('The link contains your complete source code. Share only code without secrets. Continue?'))return
+    const url=new URL(window.location.href);url.hash=new URLSearchParams({code,language}).toString()
+    if(url.href.length>16000){setNotice('Code is too large for a reliable share link. Export the source file instead.');return}
+    try{await navigator.clipboard.writeText(url.href);setNotice('Code link copied. Recipients can run it themselves.')}catch{setNotice('Clipboard unavailable; export the source file instead.')}
+  }
   // Update editor content
 
   function updateCode(value: string) {
@@ -109,7 +156,7 @@ export default function Workspace() {
       setPanelMode('split')
     }
 
-    void run(code)
+    void run(code,language)
   }
 
   // Reset code and execution state
@@ -118,7 +165,7 @@ export default function Workspace() {
     if (isExecuting) return
 
     reset()
-    setCode(DEFAULT_CODE)
+    setCode(language === "python" ? DEFAULT_CODE : "")
   }
 
   // Resize workspace panels
@@ -167,7 +214,10 @@ export default function Workspace() {
   }
 
   return (
-    <div className="app-shell">
+    <div className="app-shell" onKeyDown={e=>{if((e.ctrlKey||e.metaKey)&&e.key==='Enter'){e.preventDefault();handleRun()} if((e.ctrlKey||e.metaKey)&&e.key.toLowerCase()==='s'){e.preventDefault();setLibraryOpen(true)}}}>
+      {libraryOpen && <WorkspaceLibrary language={language} code={code} disabled={isExecuting} onOpen={openCode} onReplay={replay} onClose={()=>setLibraryOpen(false)}/>}
+      <input ref={fileInput} type="file" accept=".py,.js,.c,.cpp,.java,text/plain" hidden onChange={async e=>{const file=e.target.files?.[0];e.target.value='';if(!file)return;if(file.size>65536){setNotice('Source file exceeds 64 KiB.');return}try{const value=await file.text();if(!useExecutionStore.getState().isExecuting)openCode(value,Object.keys(languages).find(key=>languages[key as Language][1]===file.name.split(".").pop()))}catch(err){setNotice(String(err))}}}/>
+
       {/* Main toolbar */}
 
       <header className="toolbar">
@@ -197,11 +247,14 @@ export default function Workspace() {
             </Link>
 
         <div className="toolbar-actions">
-          <span className="language-label">
-            <span className="language-dot" />
-            Python 3.12
-          </span>
-
+          <select aria-label="Programming language" className="algorithm-example-select" value={language} disabled={isExecuting} onChange={e=>{const next=e.target.value as Language;if(next!==language && confirm('Switch language and clear current code?')){reset();setLanguage(next);setCode(next==='python'?DEFAULT_CODE:'')}}}>{Object.entries(languages).map(([key,value])=><option key={key} value={key}>{value[0]}</option>)}</select>
+          <select className="algorithm-example-select" aria-label="Load algorithm example" value="" disabled={isExecuting || language!=="python"} onChange={e => {
+            const example = algorithmExamples.find(item => item.name === e.target.value)
+            if (example && (code === DEFAULT_CODE || window.confirm('Replace the current editor code?'))) updateCode(example.code)
+          }}>
+            <option value="">Algorithm examples</option>
+            {algorithmExamples.map(example => <option key={example.name} value={example.name}>{example.name}</option>)}
+          </select>
           {/* Reset button */}
 
           <button
@@ -222,7 +275,7 @@ export default function Workspace() {
               isExecuting || !code.trim()
             }
             onClick={handleRun}
-            title="Execute and visualize Python code"
+            title="Execute and visualize source code"
           >
             {isExecuting ? (
               <LoaderCircle
@@ -243,6 +296,20 @@ export default function Workspace() {
         </div>
       </header>
 
+      <div className="workspace-tools">
+        <label>Font <select value={fontSize} onChange={e=>setFontSize(Number(e.target.value))}>{Array.from({length:19},(_,i)=>i+10).map(n=><option key={n}>{n}</option>)}</select></label>
+        <button aria-expanded={settingsOpen} onClick={()=>setSettingsOpen(v=>!v)}><Settings size={15}/> Settings</button>
+        {settingsOpen && <div className="workspace-settings" role="group" aria-label="Workspace settings" onKeyDown={e=>{if(e.key==='Escape')setSettingsOpen(false)}}>
+          <button onClick={()=>{setSettingsOpen(false);setLibraryOpen(true)}}>Library / History</button>
+          <button disabled={isExecuting} onClick={()=>{setSettingsOpen(false);fileInput.current?.click()}}>Import source</button>
+          <button onClick={()=>exportFile('main.'+languages[language][1],code,'text/plain')}>Export source</button>
+          <button disabled={!trace} onClick={()=>exportFile('trace.json',JSON.stringify(trace,null,2),'application/json')}>Export trace</button>
+          <button onClick={()=>void shareCode()}>Share code</button>
+          <span className="muted">Ctrl+Enter: Run · Ctrl+S: Save</span>
+          <button onClick={()=>setSettingsOpen(false)}>Close</button>
+        </div>}
+      </div>
+      {notice && <div className="workspace-notice" role="status">{notice} <button onClick={()=>setNotice('')}>Dismiss</button></div>}
       {/* Main workspace */}
 
       <main
@@ -295,16 +362,18 @@ export default function Workspace() {
             <div className="editor-tabs">
               <div className="editor-tab">
                 <span className="python-icon">
-                  Py
+                  {languages[language][1]}
                 </span>
 
-                main.py
+                main.{languages[language][1]}
               </div>
             </div>
 
             {/* Monaco Editor */}
 
             <CodeEditor
+              language={language}
+              fontSize={fontSize}
               code={code}
               onChange={updateCode}
               readOnly={isExecuting}
@@ -568,7 +637,7 @@ export default function Workspace() {
         </div>
 
         <div className="status-right">
-          <span>Python</span>
+          <span>{languages[language][0]}</span>
 
           <span>UTF-8</span>
 

@@ -1,6 +1,7 @@
 import json
 import math
 import types
+from itertools import islice
 
 from collections import deque
 
@@ -50,11 +51,11 @@ class ObjectTracker:
 
         value_type = type(value)
 
-        if value_type is list:
+        if value_type in (list, tuple, set, frozenset, deque):
             return {
                 str(index): item
                 for index, item in enumerate(
-                    value[:MAX_ATTRIBUTES]
+                    islice(value, MAX_ATTRIBUTES)
                 )
             }
 
@@ -252,6 +253,7 @@ class ObjectTracker:
 
             objects[object_id] = {
                 "type": type_name[:MAX_STRING_LENGTH],
+                **({"collection_size": len(value)} if type(value) in (list, tuple, set, frozenset, deque, dict) else {}),
                 "attributes": {
                     key: encode(item)
                     for key, item in attributes.items()

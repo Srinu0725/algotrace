@@ -1,4 +1,3 @@
-
 import { useState } from 'react'
 
 import {
@@ -9,12 +8,16 @@ import {
 import type {
   JsonValue,
   VariableChange,
+  SemanticOperation,
 } from '../../types/execution'
 
 interface ArrayVisualizerProps {
   name: string
   values: JsonValue[]
   changes: VariableChange[]
+  reads?: SemanticOperation[]
+  writes?: SemanticOperation[]
+  variables?: Record<string, JsonValue>
 }
 
 type ViewMode = 'bars' | 'cells'
@@ -23,6 +26,9 @@ export default function ArrayVisualizer({
   name,
   values,
   changes,
+  reads = [],
+  writes = [],
+  variables = {},
 }: ArrayVisualizerProps) {
   const [view, setView] =
     useState<ViewMode>('bars')
@@ -71,6 +77,17 @@ export default function ArrayVisualizer({
     })
   }
 
+  const writeIndices = new Set(writes.map(op => op.index))
+  const readIndices = new Set(reads.map(op => op.index))
+  const [showMarkers, setShowMarkers] = useState(true)
+  const candidates = Object.entries(variables).filter(([key, value]) =>
+    /^(i|j|k|left|right|mid|low|high|lo|hi|start|end|slow|fast|index|idx|pivotIndex)$/i.test(key) &&
+    typeof value === 'number' && Number.isInteger(value))
+  const markers = (index: number) => showMarkers ? candidates.filter(([,value]) => value === index).map(([key]) => key).join(' / ') : ''
+  const left = variables.left ?? variables.low ?? variables.lo
+  const right = variables.right ?? variables.high ?? variables.hi
+  const bounded = showMarkers && typeof left === 'number' && typeof right === 'number' && Number.isInteger(left) && Number.isInteger(right)
+  const outside = (index: number) => bounded && (index < (left as number) || index > (right as number))
   const showBars =
     view === 'bars' && isNumeric
 
@@ -113,6 +130,12 @@ export default function ArrayVisualizer({
         </div>
       </div>
 
+      <div className="array-marker-controls">
+        <label><input type="checkbox" checked={showMarkers} onChange={e => setShowMarkers(e.target.checked)} /> Candidate index markers</label>
+        {bounded && <span>Candidate range: [{String(left)}, {String(right)}]</span>}
+        {variables.target !== undefined && <span>Target: {JSON.stringify(variables.target)}</span>}
+        {showMarkers && candidates.filter(([,v]) => (v as number) < 0 || (v as number) >= values.length).map(([key,v]) => <span key={key}>{key}={String(v)} (outside array)</span>)}
+      </div>
       {values.length === 0 ? (
         <div className="array-empty">
           Empty array
@@ -131,7 +154,7 @@ export default function ArrayVisualizer({
 
             return (
               <div
-                className="array-bar-column"
+                className={`array-bar-column ${outside(index) ? "array-outside" : ""}`}
                 key={index}
               >
                 <div className="array-bar-value">
@@ -153,7 +176,7 @@ export default function ArrayVisualizer({
                       changed
                         ? 'array-bar-changed'
                         : ''
-                    }`}
+                    } ${readIndices.has(index) ? 'array-read' : ''} ${writeIndices.has(index) ? 'array-write' : ''}`}
                     style={{
                       height: `${height}px`,
 
@@ -172,6 +195,7 @@ export default function ArrayVisualizer({
                   />
                 </div>
 
+                <span className="array-pointer-label">{markers(index) || "\u00a0"}</span>
                 <span className="array-index">
                   {index}
                 </span>
@@ -183,7 +207,7 @@ export default function ArrayVisualizer({
         <div className="array-cells">
           {values.map((value, index) => (
             <div
-              className="array-cell-column"
+              className={`array-cell-column ${outside(index) ? "array-outside" : ""}`}
               key={index}
             >
               <div
@@ -191,13 +215,14 @@ export default function ArrayVisualizer({
                   changedIndices.has(index)
                     ? 'array-cell-changed'
                     : ''
-                }`}
+                } ${readIndices.has(index) ? 'array-read' : ''} ${writeIndices.has(index) ? 'array-write' : ''}`}
                 title={JSON.stringify(value)}
               >
                 {JSON.stringify(value)}
               </div>
 
-              <span className="array-index">
+              <span className="array-pointer-label">{markers(index) || "\u00a0"}</span>
+                <span className="array-index">
                 {index}
               </span>
             </div>
@@ -206,6 +231,9 @@ export default function ArrayVisualizer({
       )}
 
       <div className="array-legend">
+        {showMarkers && candidates.length > 0 && <span>Markers inferred from variable names; not observed accesses.</span>}
+        <span>Written indices: {[...writeIndices].join(", ") || "none"}</span>
+        <span>Read indices: {[...readIndices].join(", ") || "none"}</span>
         <span>
           <i className="legend-normal" />
           Element

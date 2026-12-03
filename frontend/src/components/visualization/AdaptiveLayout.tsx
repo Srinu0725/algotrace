@@ -25,7 +25,7 @@ export interface VisualizationItem {
   id: string
   title: string
   activity: ActivityState
-  content: ReactNode
+  content: ReactNode | ((follow: boolean) => ReactNode)
 }
 
 interface Props {
@@ -56,7 +56,7 @@ export default function AdaptiveLayout({
     useRef<HTMLDivElement>(null)
 
   const focusedItem =
-    items.find(item => item.id === focusedId) ??
+    items.find(item => item.id === (autoFollow ? activeId : focusedId)) ??
     items.find(item => item.id === activeId) ??
     items[0]
 
@@ -86,10 +86,11 @@ export default function AdaptiveLayout({
   }
 
   function toggleFocus(id: string) {
-    if (mode === 'focus' && focusedId === id) {
+    if (mode === 'focus' && focusedItem?.id === id) {
       setMode('auto')
       setFocusedId(null)
     } else {
+      setAutoFollow(false)
       setFocusedId(id)
       setMode('focus')
     }
@@ -101,7 +102,7 @@ export default function AdaptiveLayout({
   useLayoutEffect(() => {
     if (
       !autoFollow ||
-      mode !== 'auto' ||
+      mode === 'focus' ||
       !activeId
     ) {
       return
@@ -137,7 +138,7 @@ export default function AdaptiveLayout({
       viewport.height * 0.6,
     )
 
-    if (visibleHeight >= requiredHeight) {
+    if (visibleHeight >= requiredHeight && bounds.top >= viewport.top) {
       return
     }
 
@@ -166,7 +167,10 @@ export default function AdaptiveLayout({
                     ? 'adaptive-mode selected'
                     : 'adaptive-mode'
                 }
-                onClick={() => setMode(value)}
+                onClick={() => {
+                  if (value === 'focus' && !autoFollow) setFocusedId(focusedItem?.id ?? null)
+                  setMode(value)
+                }}
               >
                 {value[0].toUpperCase() +
                   value.slice(1)}
@@ -181,9 +185,11 @@ export default function AdaptiveLayout({
               : 'auto-follow-button'
           }
           aria-pressed={autoFollow}
-          onClick={() =>
-            setAutoFollow(value => !value)
-          }
+          title={autoFollow ? 'Stop following active visualization' : 'Follow active visualization'}
+          onClick={() => {
+            if (autoFollow) setFocusedId(focusedItem?.id ?? null)
+            setAutoFollow(!autoFollow)
+          }}
         >
           <LocateFixed size={14} />
           Follow {autoFollow ? 'ON' : 'OFF'}
@@ -194,9 +200,10 @@ export default function AdaptiveLayout({
         <div className="adaptive-selector">
           <select
             value={focusedItem?.id ?? ''}
-            onChange={event =>
+            onChange={event => {
+              setAutoFollow(false)
               setFocusedId(event.target.value)
-            }
+            }}
           >
             {items.map(item => (
               <option
@@ -225,6 +232,7 @@ export default function AdaptiveLayout({
             const isCollapsed =
               mode !== 'focus' &&
               !isPinned &&
+              !(autoFollow && isActive) &&
               collapsed.includes(item.id)
 
             return (
@@ -233,6 +241,7 @@ export default function AdaptiveLayout({
                 data-viz-id={item.id}
                 className={[
                   'adaptive-card',
+                  item.id === 'recursion' ? 'recursion-wide' : '',
                   isActive ? 'is-active' : '',
                   isPinned ? 'is-pinned' : '',
                   mode === 'focus' && item.id === focusedItem?.id ? 'is-focused' : '',
@@ -301,7 +310,7 @@ export default function AdaptiveLayout({
 
                 {!isCollapsed && (
                   <div className="adaptive-card-body">
-                    {item.content}
+                    {typeof item.content === 'function' ? item.content(autoFollow) : item.content}
                   </div>
                 )}
               </article>

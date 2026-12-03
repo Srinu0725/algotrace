@@ -33,6 +33,7 @@ export async function executeCode(
   code: string,
   mode: ExecutionMode = 'trace',
   signal?: AbortSignal,
+  language = "python",
 ): Promise<ExecuteResponse> {
   return request<ExecuteResponse>('/execute', {
     method: 'POST',
@@ -44,6 +45,7 @@ export async function executeCode(
     body: JSON.stringify({
       code,
       mode,
+      language,
     }),
 
     signal,

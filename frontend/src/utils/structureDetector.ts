@@ -1,3 +1,4 @@
+import { detectCollections } from './collectionDetector'
 import { detectBinaryTrees } from './binaryTreeDetector'
 import type {
   JsonValue,
@@ -371,6 +372,13 @@ export function detectStructures(
 
   const consumedObjects = new Set<string>()
   const renderedCollections = new Set<string>()
+  for (const collection of detectCollections(event, previousEvent)) {
+    visualizations.push(collection)
+    const id = collection.id.slice('collection:'.length)
+    consumedObjects.add(id)
+    renderedCollections.add(id)
+  }
+  if (references.algotrace_views) consumedObjects.add(references.algotrace_views)
 
   // ========================================
   // ARRAYS AND MATRICES
@@ -378,6 +386,7 @@ export function detectStructures(
 
   for (const [name, value] of Object.entries(variables)) {
     if (!Array.isArray(value)) continue
+    if (event.function === 'main' && name === 'args' && value.length === 0) continue
 
     const objectId = references[name]
 
