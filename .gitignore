@@ -12,6 +12,13 @@ dist/
 coverage.out
 coverage.html
 
+
+# Temporary development and review files
+frontend_fix.txt
+visualization_review.txt
+workspace_review.txt
+
+
 # Python
 __pycache__/
 *.py[cod]
