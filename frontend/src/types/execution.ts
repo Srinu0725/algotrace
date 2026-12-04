@@ -5,6 +5,7 @@ export type JobStatus =
   | 'failed'
   | 'timed_out'
   | 'limit_reached'
+  | 'cancelled'
 
 export type ExecutionMode = 'run' | 'trace'
 
@@ -174,5 +175,6 @@ export function isTerminalStatus(
     'failed',
     'timed_out',
     'limit_reached',
+    'cancelled',
   ].includes(status)
 }

@@ -17,12 +17,12 @@ try:
   with open(path,'wb') as f:f.write(sys.stdin.buffer.read(65536))
   r=run(['gcc' if lang=='c' else 'g++','-g','-O0',path,'-o','/tmp/program'])
   if r.returncode:raise RuntimeError(r.stderr.decode(errors='replace')[:4096])
-  r=run(['gdb','-nx','-batch','-ex','source /opt/tracer/gdb_trace.py','-ex','algotrace','/tmp/program']);stdout=read('/tmp/program.out');stderr=read('/tmp/program.err');raw=[]
+  r=run(['gdb','-nx','-batch','-ex','source /opt/tracer/gdb_trace.py','-ex','algotrace','/tmp/program']);stdout=read('/tmp/program.out');stderr=read('/tmp/program.err');raw=[];raw_size=0
   with open('/tmp/events','rb') as f:
    for line in f:
-    if len(line)>1024*1024 or sum(map(len,raw))+len(line)>5*1024*1024:
+    if len(line)>1024*1024 or raw_size+len(line)>5*1024*1024:
      limit='maximum_trace_size_exceeded';break
-    raw.append(line.decode('utf-8'))
+    raw.append(line.decode('utf-8'));raw_size+=len(line)
  if not raw:raise RuntimeError('Debugger produced no events: '+r.stderr.decode(errors='replace')[:2048])
  previous=[];size=0
  def emit(e):

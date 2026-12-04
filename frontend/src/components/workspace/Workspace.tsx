@@ -113,7 +113,7 @@ export default function Workspace() {
   useEffect(() => {writePreference('split',split);writePreference('panel',panelMode);writePreference('console',showConsole);writePreference('font',fontSize)},[split,panelMode,showConsole,fontSize])
   useEffect(() => {
     const jobId = useExecutionStore.getState().jobId
-    if (!jobId || !job || isExecuting || recorded.current.has(jobId) || !['completed','failed','timed_out','limit_reached'].includes(job.status)) return
+    if (!jobId || !job || isExecuting || recorded.current.has(jobId) || !['completed','failed','timed_out','limit_reached','cancelled'].includes(job.status)) return
     recorded.current.add(jobId)
     void saveRun({id:jobId,job,trace,error,code:useExecutionStore.getState().executedCode,updated:Date.now()}).catch(e=>setNotice('History save failed: '+String(e)))
   },[job,trace,error,isExecuting])

@@ -2193,3 +2193,8 @@ button:focus-visible,
 /* Smooth snapshot transitions; no fabricated element movement. */
 .array-cell { transition: background-color 160ms ease, border-color 160ms ease; }
 @media (prefers-reduced-motion: reduce) { .array-cell { transition: none; } }
+
+@keyframes collection-arrival { from { opacity: .4; transform: translateY(6px); } to { opacity: 1; transform: translateY(0); } }
+.collection-entry-added { animation: collection-arrival 180ms ease-out; }
+.collection-entry-modified { transition: border-color 180ms ease; }
+@media (prefers-reduced-motion: reduce) { .collection-entry-added { animation: none; } .collection-entry-modified { transition: none; } }

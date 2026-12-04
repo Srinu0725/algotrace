@@ -20,6 +20,7 @@ const VALID_STATUSES = new Set<JobStatus>([
   'failed',
   'timed_out',
   'limit_reached',
+  'cancelled',
 ])
 
 export function subscribeToJob(

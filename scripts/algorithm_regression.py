@@ -43,6 +43,13 @@ def cases(lang):
     if lang=='cpp':
         yield 'vector',source(lang,'std::vector<int> a;\na.push_back(1);\na.push_back(2);\nprintf("%d\\n",(int)a.size());','#include <vector>'),'2',collection('list',2)
         yield 'heap',source(lang,'std::priority_queue<int> a;\na.push(1);\na.push(2);\nprintf("%d\\n",(int)a.size());','#include <queue>'),'2',collection('heap',2)
+        for name,header,decl,actions,kind in [
+            ('stack','stack','std::stack<int> a;','a.push(1);\na.push(2);','stack'),
+            ('queue','queue','std::queue<int> a;','a.push(1);\na.push(2);','queue'),
+            ('deque','deque','std::deque<int> a;','a.push_back(1);\na.push_front(2);','deque'),
+            ('ordered_map','map','std::map<int,int> a;','a[1]=10;\na[2]=20;','dict'),
+            ('ordered_set','set','std::set<int> a;','a.insert(1);\na.insert(2);','set')]:
+            yield name,source(lang,decl+'\n'+actions+'\nprintf("%d\\n",(int)a.size());','#include <'+header+'>'),'2',collection(kind,2)
     if lang in ('c','cpp'):
         yield 'return_value',source(lang,out('twice(5)'),'int twice(int n){\nreturn n*2;\n}'),'10',lambda es:any(e.get('event')=='function_return' and e.get('function')=='twice' and e.get('return_value')==10 for e in es)
 

@@ -5,6 +5,7 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"log"
 	"sync"
 	"time"
 
@@ -25,6 +26,7 @@ const (
 // --------------------------------------------------
 
 const (
+	StatusCancelled    = "cancelled"
 	StatusQueued       = "queued"
 	StatusRunning      = "running"
 	StatusCompleted    = "completed"
@@ -47,20 +49,21 @@ const (
 // --------------------------------------------------
 
 type Job struct {
-	ID              string    `json:"id"`
-	Language        string    `json:"language,omitempty"`
-	Code            string    `json:"code"`
-	Mode            string    `json:"mode"`
-	Status          string    `json:"status"`
-	Stdout          string    `json:"stdout"`
-	Stderr          string    `json:"stderr"`
-	ExitCode        int       `json:"exit_code"`
-	DurationMS      int64     `json:"duration_ms"`
-	StdoutTruncated bool      `json:"stdout_truncated"`
-	StderrTruncated bool      `json:"stderr_truncated"`
-	Error           string    `json:"error,omitempty"`
-	CreatedAt       time.Time `json:"created_at"`
-	UpdatedAt       time.Time `json:"updated_at"`
+	Context         context.Context `json:"-"`
+	ID              string          `json:"id"`
+	Language        string          `json:"language,omitempty"`
+	Code            string          `json:"code"`
+	Mode            string          `json:"mode"`
+	Status          string          `json:"status"`
+	Stdout          string          `json:"stdout"`
+	Stderr          string          `json:"stderr"`
+	ExitCode        int             `json:"exit_code"`
+	DurationMS      int64           `json:"duration_ms"`
+	StdoutTruncated bool            `json:"stdout_truncated"`
+	StderrTruncated bool            `json:"stderr_truncated"`
+	Error           string          `json:"error,omitempty"`
+	CreatedAt       time.Time       `json:"created_at"`
+	UpdatedAt       time.Time       `json:"updated_at"`
 
 	// Trace metadata.
 	TraceAvailable bool   `json:"trace_available"`
@@ -97,6 +100,8 @@ type JobExecutionFunc func(Job) (ExecutionResult, error)
 // --------------------------------------------------
 
 type Manager struct {
+	persistence    *postgresStore
+	cancels        map[string]context.CancelFunc
 	mu             sync.RWMutex
 	store          map[string]Job
 	queue          chan string
@@ -126,6 +131,7 @@ type Manager struct {
 func NewManager(queueSize int) *Manager {
 	return &Manager{
 		store:       make(map[string]Job),
+		cancels:     make(map[string]context.CancelFunc),
 		traces:      make(map[string][]byte),
 		queue:       make(chan string, queueSize),
 		workersDone: make(chan struct{}),
@@ -218,6 +224,14 @@ func (m *Manager) Submit(j Job) error {
 		j.CreatedAt = now
 	}
 
+	if len(m.queue) == cap(m.queue) {
+		return errors.New("job queue is full")
+	}
+	if m.persistence != nil {
+		if err := m.persistence.save(j, nil); err != nil {
+			return err
+		}
+	}
 	m.store[j.ID] = j
 
 	select {
@@ -240,6 +254,11 @@ func (m *Manager) Get(id string) (Job, bool) {
 
 	j, ok := m.store[id]
 
+	if !ok && m.persistence != nil {
+		if data, found := m.persistence.get(id, false); found {
+			ok = json.Unmarshal(data, &j) == nil
+		}
+	}
 	return j, ok
 }
 
@@ -257,6 +276,9 @@ func (m *Manager) GetTrace(
 
 	m.mu.RUnlock()
 
+	if !exists && m.persistence != nil {
+		data, exists = m.persistence.get(id, true)
+	}
 	if !exists {
 		return nil, false
 	}
@@ -282,6 +304,9 @@ func (m *Manager) GetTraceJSON(id string) ([]byte, bool) {
 
 	m.mu.RUnlock()
 
+	if !exists && m.persistence != nil {
+		data, exists = m.persistence.get(id, true)
+	}
 	if !exists {
 		return nil, false
 	}
@@ -358,7 +383,7 @@ func (m *Manager) storeTraceLocked(
 		// Preserve the job summary even after its
 		// detailed trace has been evicted.
 		if job, exists := m.store[oldestID]; exists {
-			job.TraceAvailable = false
+			job.TraceAvailable = m.persistence != nil
 			job.UpdatedAt = time.Now()
 
 			m.store[oldestID] = job
@@ -511,17 +536,34 @@ func (m *Manager) worker(execute JobExecutionFunc) {
 
 	for id := range m.queue {
 
-		job, ok := m.Get(id)
-
-		if !ok {
+		m.mu.Lock()
+		job, ok := m.store[id]
+		if !ok || job.Status != StatusQueued {
+			m.mu.Unlock()
 			continue
 		}
-
-		m.updateJob(id, func(j *Job) {
-			j.Status = StatusRunning
-		})
-
+		ctx, cancel := context.WithCancel(context.Background())
+		m.cancels[id] = cancel
+		job.Status = StatusRunning
+		job.UpdatedAt = time.Now()
+		if m.persistence != nil {
+			if err := m.persistence.save(job, nil); err != nil {
+				job.Status = StatusFailed
+				job.Error = err.Error()
+				m.store[id] = job
+				delete(m.cancels, id)
+				cancel()
+				m.publishJobLocked(job)
+				m.mu.Unlock()
+				continue
+			}
+		}
+		m.store[id] = job
+		m.publishJobLocked(job)
+		m.mu.Unlock()
+		job.Context = ctx
 		result, err := executeJobSafely(execute, job)
+		cancel()
 
 		m.finishJob(id, result, err)
 	}
@@ -562,7 +604,8 @@ func (m *Manager) finishJob(
 
 	job, exists := m.store[id]
 
-	if !exists {
+	delete(m.cancels, id)
+	if !exists || job.Status == StatusCancelled {
 		return
 	}
 
@@ -663,6 +706,13 @@ func (m *Manager) finishJob(
 
 	job.UpdatedAt = time.Now()
 
+	if m.persistence != nil {
+		if err := m.persistence.save(job, traceData); err != nil {
+			log.Printf("job %s persistence failure: %v", id, err)
+			job.Status = StatusFailed
+			job.Error = "Could not persist execution result"
+		}
+	}
 	m.store[id] = job
 
 	// Publish the final execution result.

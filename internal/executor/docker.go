@@ -209,7 +209,11 @@ type containerResult struct {
 
 // Executes a Docker container with bounded output,
 // resource restrictions and automatic cleanup.
-func runContainer(
+func runContainer(code, image string, stdoutLimit int, command ...string) (containerResult, error) {
+	return runContainerContext(context.Background(), code, image, stdoutLimit, command...)
+}
+
+func runContainerContext(parent context.Context,
 	code string,
 	image string,
 	stdoutLimit int,
@@ -226,7 +230,7 @@ func runContainer(
 		timeout = traceExecutionTimeout
 	}
 	ctx, cancel := context.WithTimeout(
-		context.Background(),
+		parent,
 		timeout,
 	)
 	defer cancel()
@@ -299,6 +303,9 @@ func runContainer(
 		return result, cleanupErr
 	}
 
+	if parent.Err() != nil {
+		return result, parent.Err()
+	}
 	if timedOut {
 		result.ExitCode = -1
 		return result, nil
@@ -321,9 +328,10 @@ func runContainer(
 }
 
 // RunPython preserves the existing raw execution mode.
-func RunPython(code string) (Result, error) {
+func RunPython(code string) (Result, error) { return RunPythonContext(context.Background(), code) }
+func RunPythonContext(ctx context.Context, code string) (Result, error) {
 
-	execution, err := runContainer(
+	execution, err := runContainerContext(ctx,
 		code,
 		pythonImage,
 		maxStdoutBytes,
@@ -447,7 +455,10 @@ func RunPythonTrace(code string) (TracedResult, error) {
 }
 
 func runTraceImage(code, image string, command ...string) (TracedResult, error) {
-	execution, err := runContainer(
+	return runTraceImageContext(context.Background(), code, image, command...)
+}
+func runTraceImageContext(ctx context.Context, code, image string, command ...string) (TracedResult, error) {
+	execution, err := runContainerContext(ctx,
 		code,
 		image,
 		maxTraceResponseBytes,

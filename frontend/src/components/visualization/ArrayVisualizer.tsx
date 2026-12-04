@@ -77,6 +77,12 @@ export default function ArrayVisualizer({
     })
   }
 
+  const mutation = changes.find(change => change.name === name && Array.isArray(change.old_value) && Array.isArray(change.new_value))
+  const before = mutation?.old_value
+  const changed = [...changedIndices]
+  const swap = Array.isArray(before) && before.length === values.length && changed.length === 2 &&
+    JSON.stringify(before[changed[0]]) === JSON.stringify(values[changed[1]]) &&
+    JSON.stringify(before[changed[1]]) === JSON.stringify(values[changed[0]])
   const writeIndices = new Set(writes.map(op => op.index))
   const readIndices = new Set(reads.map(op => op.index))
   const [showMarkers, setShowMarkers] = useState(true)
@@ -93,6 +99,7 @@ export default function ArrayVisualizer({
 
   return (
     <div className="array-visualizer">
+      {swap ? <small>Inferred swap: indices {changed.join(' ↔ ')}</small> : changed.length > 0 ? <small>Snapshot changes: indices {changed.join(', ')}</small> : null}
       <div className="array-header">
         <div className="array-title">
           <span>{name}</span>

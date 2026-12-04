@@ -1,0 +1,4 @@
+# Visualization batch A checkpoint
+Based on the user's latest 28-test passing source. Native return capture preserved.
+Added bounded libstdc++ deque and ordered map/set inspection, including default stack/queue adapters. Map entries retain key/value pairs. These native changes require Docker/GDB validation; generic nested STL values and unordered containers remain unsupported. Added five native regression cases (33 total). Added snapshot-based inferred swap labels and collection insertion transitions with reduced-motion support. Snapshot differences are not exact reads/comparisons or proof of swaps. Exact cross-language semantic instrumentation and full movement animations remain pending. Native raw trace size accounting now uses a running byte count.
+Validation: 16 local algorithm cases, 44 Python unit tests, JS tracer suite passed; Python syntax and changed TSX transpilation passed. No GDB, Docker or full frontend build available here.

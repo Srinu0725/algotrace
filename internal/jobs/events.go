@@ -47,7 +47,7 @@ type JobEvent struct {
 func IsTerminalStatus(status string) bool {
 	switch status {
 
-	case StatusCompleted,
+	case StatusCancelled, StatusCompleted,
 		StatusFailed,
 		StatusTimedOut,
 		StatusLimitReached:

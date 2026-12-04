@@ -60,8 +60,11 @@ func runExecutor(code string) (jobs.ExecutionResult, error) {
 
 // Converts structured Python traces into job results.
 func traceExecutor(language, code string) (jobs.ExecutionResult, error) {
+	return traceExecutorContext(context.Background(), language, code)
+}
+func traceExecutorContext(ctx context.Context, language, code string) (jobs.ExecutionResult, error) {
 
-	result, err := executor.RunLanguageTrace(language, code)
+	result, err := executor.RunLanguageTraceContext(ctx, language, code)
 
 	execution := jobs.ExecutionResult{
 		ExitCode:        result.ExitCode,
@@ -93,6 +96,13 @@ func traceExecutor(language, code string) (jobs.ExecutionResult, error) {
 func main() {
 
 	manager := jobs.NewManager(100)
+	if dsn := os.Getenv("ALGOTRACE_DATABASE_URL"); dsn != "" {
+		var err error
+		manager, err = jobs.NewPersistentManager(100, dsn)
+		if err != nil {
+			log.Fatal(err)
+		}
+	}
 
 	workerCount := 3
 
@@ -101,12 +111,10 @@ func main() {
 			job.Language = "python"
 		}
 		if job.Mode == jobs.ModeTrace {
-			return traceExecutor(job.Language, job.Code)
+			return traceExecutorContext(job.Context, job.Language, job.Code)
 		}
-		if job.Language == "python" {
-			return runExecutor(job.Code)
-		}
-		r, err := executor.RunLanguage(job.Language, job.Code)
+
+		r, err := executor.RunLanguageContext(job.Context, job.Language, job.Code)
 		return jobs.ExecutionResult{Stdout: r.Stdout, Stderr: r.Stderr, ExitCode: r.ExitCode, DurationMS: r.Duration.Milliseconds(), StdoutTruncated: r.StdoutTruncated, StderrTruncated: r.StderrTruncated, TimedOut: err == nil && r.ExitCode == -1}, err
 	})
 
@@ -543,6 +551,15 @@ func jobHandler(
 		r *http.Request,
 	) {
 
+		if r.Method == http.MethodPost && strings.HasSuffix(r.URL.Path, "/cancel") {
+			id := strings.TrimSuffix(strings.TrimPrefix(r.URL.Path, "/jobs/"), "/cancel")
+			if err := manager.Cancel(id); err != nil {
+				http.Error(w, err.Error(), http.StatusConflict)
+				return
+			}
+			writeJSON(w, http.StatusOK, map[string]string{"status": "cancelled"})
+			return
+		}
 		if r.Method != http.MethodGet {
 
 			methodNotAllowed(w, http.MethodGet)
@@ -637,6 +654,18 @@ func newRoutes(
 		executeHandler(manager),
 	)
 
+	mux.HandleFunc("/jobs/history", func(w http.ResponseWriter, r *http.Request) {
+		if r.Method != http.MethodGet {
+			methodNotAllowed(w, http.MethodGet)
+			return
+		}
+		ids := r.URL.Query()["id"]
+		if len(ids) > 50 {
+			http.Error(w, "Too many IDs", 400)
+			return
+		}
+		writeJSON(w, 200, manager.History(ids))
+	})
 	mux.HandleFunc(
 		"/jobs/",
 		jobHandler(manager),
