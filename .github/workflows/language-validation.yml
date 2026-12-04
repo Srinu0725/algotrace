@@ -22,3 +22,5 @@ jobs:
       - run: docker build -t algotrace-compiled-tracer:dev internal/compiled-tracer
       - run: docker build -t algotrace-javascript:dev internal/js-tracer
       - run: python3 scripts/runtime_smoke.py
+      - run: docker build -t algotrace-python:dev internal/tracer
+      - run: python3 scripts/algorithm_regression.py
