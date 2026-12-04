@@ -11,6 +11,7 @@ public class TraceJava {
   boolean truncated=false;
   String capture(Value v,int depth){
    if(!(v instanceof ObjectReference o)||v instanceof StringReference)return val(v,0);
+   if(Set.of("java.lang.Integer","java.lang.Long","java.lang.Short","java.lang.Byte","java.lang.Boolean","java.lang.Character","java.lang.Float","java.lang.Double").contains(o.referenceType().name()))return val(o.getValue(o.referenceType().fieldByName("value")),0);
    String id="java_"+o.uniqueID();
    if(objects.containsKey(id))return "{\"$ref\":"+q(id)+"}";
    if(depth>=8||objects.size()>=100){truncated=true;return "{\"$truncated\":true}";}
@@ -24,6 +25,45 @@ public class TraceJava {
      type="list";size=",\"collection_size\":"+n.value();if(n.value()>40)truncated=true;
      for(int i=0;i<Math.min(n.value(),40);i++)attrs.put(Integer.toString(i),capture(a.getValue(i),depth+1));
     }else truncated=true;
+   }
+   else if(type.equals("java.util.PriorityQueue") || type.equals("java.util.Stack") || type.equals("java.util.Vector")){
+    boolean heap=type.equals("java.util.PriorityQueue"), stack=type.equals("java.util.Stack");
+    Value count=o.getValue(o.referenceType().fieldByName(heap?"size":"elementCount"));
+    Value data=o.getValue(o.referenceType().fieldByName(heap?"queue":"elementData"));
+    if(count instanceof IntegerValue n && data instanceof ArrayReference a && n.value()>=0 && n.value()<=a.length()){
+     type=heap?"heap":stack?"stack":"list";size=",\"collection_size\":"+n.value();if(n.value()>40)truncated=true;
+     for(int i=0;i<Math.min(n.value(),40);i++)attrs.put(Integer.toString(i),capture(a.getValue(i),depth+1));
+    }else truncated=true;
+   }
+   else if(type.equals("java.util.ArrayDeque")){
+    Value data=o.getValue(o.referenceType().fieldByName("elements"));
+    Value head=o.getValue(o.referenceType().fieldByName("head")), tail=o.getValue(o.referenceType().fieldByName("tail"));
+    if(data instanceof ArrayReference a && a.length()>0 && head instanceof IntegerValue h && tail instanceof IntegerValue t && h.value()>=0 && h.value()<a.length() && t.value()>=0 && t.value()<a.length()){
+     int n=(t.value()-h.value()+a.length())%a.length();type="deque";size=",\"collection_size\":"+n;if(n>40)truncated=true;
+     for(int i=0;i<Math.min(n,40);i++)attrs.put(Integer.toString(i),capture(a.getValue((h.value()+i)%a.length()),depth+1));
+    }else truncated=true;
+   }
+   else if(type.equals("java.util.HashMap") || type.equals("java.util.HashSet")){
+    boolean set=type.equals("java.util.HashSet");
+    ObjectReference map=set?(ObjectReference)o.getValue(o.referenceType().fieldByName("map")):o;
+    int n=((IntegerValue)map.getValue(map.referenceType().fieldByName("size"))).value();
+    Value table=map.getValue(map.referenceType().fieldByName("table"));
+    type=set?"set":"dict";size=",\"collection_size\":"+n;
+    if(n>40)truncated=true;
+    if(table instanceof ArrayReference a){
+     int scanned=0;var seen=new HashSet<Long>();
+     for(int i=0;i<Math.min(a.length(),4096)&&scanned<40;i++){
+      Value node=a.getValue(i);
+      while(node instanceof ObjectReference entry && scanned<40 && seen.add(entry.uniqueID())){
+       Value k=entry.getValue(entry.referenceType().fieldByName("key"));
+       String key=capture(k,depth+1);
+       if(set)attrs.put(Integer.toString(scanned),key);
+       else attrs.put(key,capture(entry.getValue(entry.referenceType().fieldByName("value")),depth+1));
+       scanned++;node=entry.getValue(entry.referenceType().fieldByName("next"));
+      }
+     }
+     if(scanned<n)truncated=true;
+    }else if(n!=0)truncated=true;
    }
    else {for(Field f:o.referenceType().allFields()){if(f.isStatic()||f.isSynthetic())continue;if(attrs.size()>=40){truncated=true;break;}if(attrs.containsKey(f.name())){truncated=true;continue;}attrs.put(f.name(),capture(o.getValue(f),depth+1));}}
    objects.put(id,"{\"type\":"+q(type)+size+",\"attributes\":"+map(attrs)+"}");return "{\"$ref\":"+q(id)+"}";

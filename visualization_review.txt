@@ -1,0 +1,3856 @@
+﻿
+========== frontend/src/components/visualization/RecursionTree.tsx ==========
+
+import { useMemo, useState } from 'react'
+
+import {
+  Network,
+  Minus,
+  Plus,
+  RotateCcw,
+} from 'lucide-react'
+
+import type {
+  CallNode,
+  CallTreeState,
+} from '../../utils/traceTree'
+
+import {
+  formatCall,
+  formatValue,
+} from '../../utils/traceTree'
+
+interface Props {
+  tree: CallTreeState
+  onSelectStep: (step: number) => void
+}
+
+interface PositionedNode {
+  node: CallNode
+  x: number
+  y: number
+}
+
+const NODE_WIDTH = 180
+const NODE_HEIGHT = 68
+const HORIZONTAL_GAP = 32
+const VERTICAL_GAP = 55
+const PADDING = 30
+const MAX_VISIBLE_NODES = 250
+
+function createLayout(tree: CallTreeState) {
+  const visibleNodes = tree.nodes.slice(
+    0,
+    MAX_VISIBLE_NODES,
+  )
+
+  const nodeMap = new Map(
+    visibleNodes.map(node => [node.id, node]),
+  )
+
+  const positioned: PositionedNode[] = []
+
+  let nextLeaf = 0
+  let maxLevel = 0
+
+  function visit(id: string, level: number): number {
+    const node = nodeMap.get(id)
+
+    if (!node) return 0
+
+    maxLevel = Math.max(maxLevel, level)
+
+    const children = node.children.filter(
+      childId => nodeMap.has(childId),
+    )
+
+    let x: number
+
+    if (children.length === 0) {
+      x =
+        PADDING +
+        NODE_WIDTH / 2 +
+        nextLeaf *
+          (NODE_WIDTH + HORIZONTAL_GAP)
+
+      nextLeaf++
+    } else {
+      const childPositions = children.map(
+        childId => visit(childId, level + 1),
+      )
+
+      x =
+        (childPositions[0] +
+          childPositions[childPositions.length - 1]) /
+        2
+    }
+
+    positioned.push({
+      node,
+      x,
+      y:
+        PADDING +
+        level * (NODE_HEIGHT + VERTICAL_GAP),
+    })
+
+    return x
+  }
+
+  for (const root of tree.roots) {
+    if (nodeMap.has(root)) {
+      visit(root, 0)
+    }
+  }
+
+  return {
+    nodes: positioned,
+    width: Math.max(
+      320,
+      PADDING * 2 +
+        nextLeaf * (NODE_WIDTH + HORIZONTAL_GAP) -
+        HORIZONTAL_GAP,
+    ),
+    height:
+      PADDING * 2 +
+      maxLevel * (NODE_HEIGHT + VERTICAL_GAP) +
+      NODE_HEIGHT,
+  }
+}
+
+export default function RecursionTree({
+  tree,
+  onSelectStep,
+}: Props) {
+  const [zoom, setZoom] = useState(1)
+
+  const layout = useMemo(
+    () => createLayout(tree),
+    [tree],
+  )
+
+  const positions = new Map(
+    layout.nodes.map(item => [
+      item.node.id,
+      item,
+    ]),
+  )
+
+  if (tree.nodes.length === 0) {
+    return null
+  }
+
+  return (
+    <section className="trace-card recursion-card">
+      <div className="recursion-header">
+        <div className="recursion-title">
+          <Network size={18} />
+
+          <h3>Function Call Tree</h3>
+        </div>
+
+        <div className="recursion-zoom">
+          <button
+            className="icon-button"
+            title="Zoom out"
+            onClick={() =>
+              setZoom(value =>
+                Math.max(0.3, value - 0.15),
+              )
+            }
+          >
+            <Minus size={15} />
+          </button>
+
+          <span>{Math.round(zoom * 100)}%</span>
+
+          <button
+            className="icon-button"
+            title="Zoom in"
+            onClick={() =>
+              setZoom(value =>
+                Math.min(2, value + 0.15),
+              )
+            }
+          >
+            <Plus size={15} />
+          </button>
+
+          <button
+            className="icon-button"
+            title="Reset zoom"
+            onClick={() => setZoom(1)}
+          >
+            <RotateCcw size={15} />
+          </button>
+        </div>
+      </div>
+
+      <div className="recursion-stats">
+        <span>{tree.nodes.length} calls</span>
+
+        <span>
+          {
+            tree.nodes.filter(
+              node => node.status === 'returned',
+            ).length
+          }{' '}
+          returned
+        </span>
+
+        <span>{tree.stack.length} active</span>
+      </div>
+
+      <div className="recursion-canvas">
+        <svg
+          width={layout.width * zoom}
+          height={layout.height * zoom}
+          viewBox={`0 0 ${layout.width} ${layout.height}`}
+        >
+          {layout.nodes.map(({ node, x, y }) => {
+            if (!node.parentId) return null
+
+            const parent = positions.get(
+              node.parentId,
+            )
+
+            if (!parent) return null
+
+            const startY = parent.y + NODE_HEIGHT
+            const endY = y
+            const middleY = (startY + endY) / 2
+
+            return (
+              <path
+                key={`edge-${node.id}`}
+                d={`
+                  M ${parent.x} ${startY}
+                  C ${parent.x} ${middleY},
+                    ${x} ${middleY},
+                    ${x} ${endY}
+                `}
+                className={
+                  node.status === 'returned'
+                    ? 'recursion-edge returned'
+                    : 'recursion-edge'
+                }
+              />
+            )
+          })}
+
+          {layout.nodes.map(({ node, x, y }) => {
+            const active =
+              tree.activeId === node.id
+
+            const status = active
+              ? 'current'
+              : node.status
+
+            const call = formatCall(node)
+
+            const description =
+              node.status === 'returned'
+                ? `Returned: ${formatValue(
+                    node.returnValue,
+                  )}`
+                : node.status === 'unwound'
+                  ? 'Frame exited'
+                  : active
+                    ? 'Executing'
+                    : 'Waiting'
+
+            return (
+              <g
+                key={node.id}
+                className={`recursion-node ${status}`}
+                role="button"
+                tabIndex={0}
+                aria-label={call}
+                onClick={() =>
+                  onSelectStep(node.callStep)
+                }
+                onKeyDown={event => {
+                  if (
+                    event.key === 'Enter' ||
+                    event.key === ' '
+                  ) {
+                    event.preventDefault()
+                    onSelectStep(node.callStep)
+                  }
+                }}
+              >
+                <title>
+                  {call} â€” {description}
+                </title>
+
+                <rect
+                  x={x - NODE_WIDTH / 2}
+                  y={y}
+                  width={NODE_WIDTH}
+                  height={NODE_HEIGHT}
+                  rx={9}
+                />
+
+                <text
+                  x={x}
+                  y={y + 27}
+                  textAnchor="middle"
+                  className="recursion-node-label"
+                >
+                  {call.length > 23
+                    ? `${call.slice(0, 20)}...`
+                    : call}
+                </text>
+
+                <text
+                  x={x}
+                  y={y + 48}
+                  textAnchor="middle"
+                  className="recursion-node-status"
+                >
+                  {description.length > 26
+                    ? `${description.slice(0, 23)}...`
+                    : description}
+                </text>
+              </g>
+            )
+          })}
+        </svg>
+      </div>
+
+      {tree.nodes.length > MAX_VISIBLE_NODES && (
+        <p className="recursion-limit">
+          Showing the first {MAX_VISIBLE_NODES} calls.
+          Playback and stack inspection remain available.
+        </p>
+      )}
+
+      <div className="recursion-legend">
+        <span>
+          <i className="legend-current" />
+          Executing
+        </span>
+
+        <span>
+          <i className="legend-waiting" />
+          Waiting
+        </span>
+
+        <span>
+          <i className="legend-returned" />
+          Returned
+        </span>
+
+        <span>
+          <i className="legend-unwound" />
+          Exited
+        </span>
+      </div>
+
+      <p className="recursion-hint">
+        Click any function node to jump to its call step.
+      </p>
+    </section>
+  )
+}
+
+========== frontend/src/components/visualization/CallStackVisualizer.tsx ==========
+
+import { Layers } from 'lucide-react'
+
+import type {
+  CallTreeState,
+} from '../../utils/traceTree'
+
+import {
+  formatCall,
+  formatValue,
+} from '../../utils/traceTree'
+
+interface Props {
+  tree: CallTreeState
+}
+
+export default function CallStackVisualizer({
+  tree,
+}: Props) {
+  if (tree.nodes.length === 0) {
+    return null
+  }
+
+  const frames = [...tree.stack].reverse()
+
+  return (
+    <section className="trace-card callstack-card">
+      <div className="recursion-header">
+        <div className="recursion-title">
+          <Layers size={18} />
+
+          <h3>Call Stack</h3>
+        </div>
+
+        <span className="callstack-depth">
+          {frames.length} frames
+        </span>
+      </div>
+
+      {frames.length === 0 ? (
+        <div className="callstack-empty">
+          All tracked function calls have exited.
+        </div>
+      ) : (
+        <div className="callstack-container">
+          <div className="callstack-direction">
+            TOP OF STACK
+          </div>
+
+          {frames.map((frame, index) => {
+            const values = {
+              ...frame.arguments,
+              ...frame.variables,
+            }
+
+            const entries = Object.entries(values)
+
+            return (
+              <div
+                key={frame.id}
+                className={`callstack-frame ${
+                  index === 0 ? 'active' : ''
+                }`}
+              >
+                <div className="callstack-frame-header">
+                  <strong>
+                    {formatCall(frame)}
+                  </strong>
+
+                  <span>
+                    {index === 0
+                      ? 'Executing'
+                      : 'Waiting'}
+                  </span>
+                </div>
+
+                {entries.length > 0 && (
+                  <div className="callstack-variables">
+                    {entries.map(([name, value]) => (
+                      <div
+                        className="callstack-variable"
+                        key={name}
+                      >
+                        <span>{name}</span>
+
+                        <code>
+                          {formatValue(value)}
+                        </code>
+                      </div>
+                    ))}
+                  </div>
+                )}
+              </div>
+            )
+          })}
+
+          <div className="callstack-direction">
+            BOTTOM OF STACK
+          </div>
+        </div>
+      )}
+    </section>
+  )
+}
+
+========== frontend/src/components/visualization/ObjectVisualizer.tsx ==========
+
+import { useId, useState } from 'react'
+import { Network, Minus, Plus, RotateCcw } from 'lucide-react'
+
+import type {
+  JsonValue,
+  ObjectSnapshot,
+} from '../../types/execution'
+
+interface ObjectVisualizerProps {
+  references: Record<string, string>
+  objects: Record<string, ObjectSnapshot>
+  previousReferences?: Record<string, string>
+  previousObjects?: Record<string, ObjectSnapshot>
+  truncated?: boolean
+}
+
+interface NodePosition {
+  x: number
+  y: number
+  height: number
+}
+
+const NODE_WIDTH = 190
+const COLUMN_GAP = 100
+const ROW_HEIGHT = 300
+
+const MAX_NODES = 60
+const MAX_FIELDS = 10
+const COLUMNS = 3
+
+function getReference(value: JsonValue): string | null {
+  if (
+    value !== null &&
+    typeof value === 'object' &&
+    !Array.isArray(value) &&
+    typeof value.$ref === 'string'
+  ) {
+    return value.$ref
+  }
+
+  return null
+}
+
+function shorten(value: string, limit: number): string {
+  return value.length > limit
+    ? `${value.slice(0, limit - 1)}â€¦`
+    : value
+}
+
+export default function ObjectVisualizer({
+  references,
+  objects,
+  previousReferences = {},
+  previousObjects = {},
+  truncated = false,
+}: ObjectVisualizerProps) {
+  const arrowId = useId()
+
+  const [zoom, setZoom] = useState(1)
+
+  const entries = Object.entries(objects).slice(0, MAX_NODES)
+
+  const roots = Object.entries(references).slice(0, MAX_NODES)
+
+  const rootHeight = Math.max(
+    90,
+    Math.ceil(roots.length / 6) * 42 + 35,
+  )
+
+  const positions = new Map<string, NodePosition>()
+
+  entries.forEach(([id, object], index) => {
+    const column = index % COLUMNS
+    const row = Math.floor(index / COLUMNS)
+
+    const fieldCount = Math.min(
+      Object.keys(object.attributes).length,
+      MAX_FIELDS,
+    )
+
+    positions.set(id, {
+      x: 30 + column * (NODE_WIDTH + COLUMN_GAP),
+      y: rootHeight + row * ROW_HEIGHT,
+      height: 80 + fieldCount * 18,
+    })
+  })
+
+  const width = Math.max(
+    930,
+    COLUMNS * (NODE_WIDTH + COLUMN_GAP) + 60,
+  )
+
+  const height =
+    rootHeight +
+    Math.ceil(entries.length / COLUMNS) * ROW_HEIGHT +
+    30
+
+  const displayLimited =
+    truncated ||
+    Object.keys(objects).length > MAX_NODES ||
+    Object.keys(references).length > MAX_NODES ||
+    entries.some(
+      ([, object]) =>
+        Object.keys(object.attributes).length > MAX_FIELDS,
+    )
+
+  if (entries.length === 0) {
+    if (!truncated) {
+      return null
+    }
+
+    return (
+      <section className="trace-card object-card">
+        <h3>Object References</h3>
+
+        <p className="recursion-limit">
+          Object snapshot exceeded the available trace limits.
+        </p>
+      </section>
+    )
+  }
+
+  function zoomIn() {
+    setZoom((current) =>
+      Math.min(2, current + 0.1),
+    )
+  }
+
+  function zoomOut() {
+    setZoom((current) =>
+      Math.max(0.3, current - 0.1),
+    )
+  }
+
+  return (
+    <section className="trace-card object-card">
+      {/* Header */}
+
+      <div className="recursion-header">
+        <div className="recursion-title">
+          <Network size={18} />
+
+          <h3>Object References</h3>
+        </div>
+
+        <div className="recursion-zoom">
+          <button
+            type="button"
+            onClick={zoomOut}
+            disabled={zoom <= 0.3}
+            title="Zoom out"
+            aria-label="Zoom out"
+          >
+            <Minus size={15} />
+          </button>
+
+          <span>{Math.round(zoom * 100)}%</span>
+
+          <button
+            type="button"
+            onClick={zoomIn}
+            disabled={zoom >= 2}
+            title="Zoom in"
+            aria-label="Zoom in"
+          >
+            <Plus size={15} />
+          </button>
+
+          <button
+            type="button"
+            onClick={() => setZoom(1)}
+            title="Reset zoom"
+            aria-label="Reset zoom"
+          >
+            <RotateCcw size={15} />
+          </button>
+        </div>
+      </div>
+
+      {/* Statistics */}
+
+      <div className="recursion-stats">
+        <span>
+          Objects: {Object.keys(objects).length}
+        </span>
+
+        <span>
+          References: {Object.keys(references).length}
+        </span>
+      </div>
+
+      {/* Visualization canvas */}
+
+      <div className="object-canvas">
+        <svg
+          width={width * zoom}
+          height={height * zoom}
+          viewBox={`0 0 ${width} ${height}`}
+          role="img"
+          aria-label="Object identity and reference graph"
+        >
+          <defs>
+            <marker
+              id={arrowId}
+              markerWidth="8"
+              markerHeight="8"
+              refX="7"
+              refY="4"
+              orient="auto"
+            >
+              <path
+                d="M 0 0 L 8 4 L 0 8 Z"
+                fill="#64748b"
+              />
+            </marker>
+          </defs>
+
+          {/* Variable-to-object reference edges */}
+
+          {roots.map(([name, targetId], index) => {
+            const target = positions.get(targetId)
+
+            if (!target) {
+              return null
+            }
+
+            const rootX = 20 + (index % 6) * 145
+            const rootY = 15 + Math.floor(index / 6) * 42
+
+            const startX = rootX + 60
+            const startY = rootY + 28
+
+            const endX = target.x + NODE_WIDTH / 2
+            const endY = target.y
+
+            const middleY = (startY + endY) / 2
+
+            return (
+              <path
+                key={`root-edge-${name}`}
+                className="object-edge"
+                d={`
+                  M ${startX} ${startY}
+                  C ${startX} ${middleY},
+                    ${endX} ${middleY},
+                    ${endX} ${endY}
+                `}
+                markerEnd={`url(#${arrowId})`}
+              />
+            )
+          })}
+
+          {/* Object-to-object reference edges */}
+
+          {entries.flatMap(([id, object]) => {
+            const source = positions.get(id)
+
+            if (!source) {
+              return []
+            }
+
+            return Object.entries(object.attributes)
+              .slice(0, MAX_FIELDS)
+              .map(([attribute, value], index) => {
+                const targetId = getReference(value)
+
+                if (!targetId) {
+                  return null
+                }
+
+                const target = positions.get(targetId)
+
+                if (!target) {
+                  return null
+                }
+
+                const startX = source.x + NODE_WIDTH
+                const startY = source.y + 64 + index * 18
+
+                const endX = target.x
+                const endY = target.y + target.height / 2
+
+                let path: string
+
+                if (id === targetId) {
+                  // Self-referencing object
+
+                  path = `
+                    M ${startX} ${startY}
+                    C ${startX + 65} ${startY},
+                      ${startX + 65} ${source.y - 25},
+                      ${source.x + NODE_WIDTH / 2} ${source.y}
+                  `
+                } else {
+                  // Normal object reference
+
+                  path = `
+                    M ${startX} ${startY}
+                    C ${startX + 45} ${startY},
+                      ${endX - 45} ${endY},
+                      ${endX} ${endY}
+                  `
+                }
+
+                return (
+                  <path
+                    key={`${id}-${attribute}-${targetId}`}
+                    className="object-edge"
+                    d={path}
+                    markerEnd={`url(#${arrowId})`}
+                  >
+                    <title>
+                      {`${id}.${attribute} â†’ ${targetId}`}
+                    </title>
+                  </path>
+                )
+              })
+          })}
+
+          {/* Variable reference labels */}
+
+          {roots.map(([name, targetId], index) => {
+            const x = 20 + (index % 6) * 145
+            const y = 15 + Math.floor(index / 6) * 42
+
+            const changed =
+              previousReferences[name] !== targetId
+
+            return (
+              <g
+                key={name}
+                className={
+                  changed
+                    ? 'object-root changed'
+                    : 'object-root'
+                }
+              >
+                <title>
+                  {`${name} â†’ ${targetId}`}
+                </title>
+
+                <rect
+                  x={x}
+                  y={y}
+                  width={120}
+                  height={28}
+                  rx={6}
+                />
+
+                <text
+                  x={x + 60}
+                  y={y + 18}
+                  textAnchor="middle"
+                >
+                  {shorten(name, 16)}
+                </text>
+              </g>
+            )
+          })}
+
+          {/* Object nodes */}
+
+          {entries.map(([id, object]) => {
+            const position = positions.get(id)
+
+            if (!position) {
+              return null
+            }
+
+            const attributes = Object.entries(
+              object.attributes,
+            )
+
+            const visibleAttributes = attributes.slice(
+              0,
+              MAX_FIELDS,
+            )
+
+            const changed =
+              JSON.stringify(previousObjects[id]) !==
+              JSON.stringify(object)
+
+            return (
+              <g
+                key={id}
+                className={
+                  changed
+                    ? 'object-node changed'
+                    : 'object-node'
+                }
+              >
+                <title>
+                  {`${object.type} (${id})`}
+                </title>
+
+                <rect
+                  x={position.x}
+                  y={position.y}
+                  width={NODE_WIDTH}
+                  height={position.height}
+                  rx={8}
+                />
+
+                {/* Object type */}
+
+                <text
+                  x={position.x + 12}
+                  y={position.y + 22}
+                  className="object-type"
+                >
+                  {shorten(object.type, 20)}
+                </text>
+
+                {/* Stable object identity */}
+
+                <text
+                  x={position.x + 12}
+                  y={position.y + 40}
+                  className="object-id"
+                >
+                  {id}
+                </text>
+
+                <line
+                  x1={position.x + 10}
+                  y1={position.y + 48}
+                  x2={position.x + NODE_WIDTH - 10}
+                  y2={position.y + 48}
+                  stroke="#334155"
+                />
+
+                {/* Object attributes */}
+
+                {visibleAttributes.map(
+                  ([attribute, value], index) => {
+                    const reference = getReference(value)
+
+                    const formattedValue = reference
+                      ? `â†’ ${reference}`
+                      : JSON.stringify(value)
+
+                    const label =
+                      `${attribute}: ${formattedValue}`
+
+                    return (
+                      <text
+                        key={attribute}
+                        x={position.x + 12}
+                        y={position.y + 64 + index * 18}
+                        className={
+                          reference
+                            ? 'object-reference'
+                            : 'object-attribute'
+                        }
+                      >
+                        <title>{label}</title>
+
+                        {shorten(label, 25)}
+                      </text>
+                    )
+                  },
+                )}
+
+                {/* Hidden attribute count */}
+
+                {attributes.length > MAX_FIELDS && (
+                  <text
+                    x={position.x + 12}
+                    y={
+                      position.y +
+                      position.height -
+                      10
+                    }
+                    className="object-id"
+                  >
+                    +{attributes.length - MAX_FIELDS} more
+                  </text>
+                )}
+              </g>
+            )
+          })}
+        </svg>
+      </div>
+
+      {/* Legend */}
+
+      <div
+        className="recursion-legend"
+        style={{
+          display: 'flex',
+          gap: 16,
+          flexWrap: 'wrap',
+        }}
+      >
+        <span style={{ color: '#60a5fa' }}>
+          â— Object / Reference
+        </span>
+
+        <span style={{ color: '#f59e0b' }}>
+          â— Created / Updated
+        </span>
+
+        <span style={{ color: '#94a3b8' }}>
+          â†’ Object relationship
+        </span>
+      </div>
+
+      {displayLimited && (
+        <p className="recursion-limit">
+          Some objects, references or attributes have been
+          omitted due to visualization or trace limits.
+        </p>
+      )}
+    </section>
+  )
+}
+
+========== frontend/src/components/visualization/VisualizationPanel.tsx ==========
+
+import { useMemo, useState } from 'react'
+
+import {
+  Workflow,
+  LoaderCircle,
+  LocateFixed,
+} from 'lucide-react'
+
+import { useExecutionStore } from '../../store/executionStore'
+
+import ArrayVisualizer from './ArrayVisualizer'
+import MatrixVisualizer from './MatrixVisualizer'
+import RecursionTree from './RecursionTree'
+import CallStackVisualizer from './CallStackVisualizer'
+import ObjectVisualizer from './ObjectVisualizer'
+
+import PlaybackControls from '../playback/PlaybackControls'
+
+import useAutoFollow from '../../hooks/useAutoFollow'
+
+import { buildCallTree } from '../../utils/traceTree'
+import { isMatrix } from '../../utils/dataStructure'
+
+export default function VisualizationPanel() {
+  // ==========================================
+  // EXECUTION STATE
+  // ==========================================
+
+  const {
+    trace,
+    status,
+    error,
+    currentStep,
+    isExecuting,
+    jobId,
+    setStep,
+  } = useExecutionStore()
+
+  const [autoFollow, setAutoFollow] = useState(true)
+
+  const events = trace?.events ?? []
+
+  // Hide old visualization while executing new code.
+  const event = isExecuting
+    ? undefined
+    : events[currentStep]
+
+  const previousEvent = events[currentStep - 1]
+
+  // ==========================================
+  // VARIABLE DETECTION
+  // ==========================================
+
+  const variables = {
+    ...event?.arguments,
+    ...event?.variables,
+  }
+
+  const changes = event?.changes ?? []
+
+  const changedVariables = new Set(
+    changes.map(change => change.name),
+  )
+
+  const arrayVariables = Object.entries(
+    variables,
+  ).filter(([, value]) => Array.isArray(value))
+
+  const scalarVariables = Object.entries(
+    variables,
+  ).filter(([, value]) => !Array.isArray(value))
+
+  // ==========================================
+  // OBJECT REFERENCE DETECTION
+  // ==========================================
+
+  const objects = event?.objects ?? {}
+
+  const references = event?.references ?? {}
+
+  // Count how many variables reference each object.
+
+  const referenceCounts = new Map<string, number>()
+
+  Object.values(references).forEach(id => {
+    referenceCounts.set(
+      id,
+      (referenceCounts.get(id) ?? 0) + 1,
+    )
+  })
+
+  // Detect shared references such as:
+  // a = [1, 2, 3]
+  // b = a
+
+  const hasSharedReferences = Array.from(
+    referenceCounts.values(),
+  ).some(count => count > 1)
+
+  // Detect custom objects and dictionaries.
+
+  const hasComplexObjects = Object.values(
+    objects,
+  ).some(object => object.type !== 'list')
+
+  // Detect object-to-object relationships.
+  // Ordinary nested lists are handled by
+  // the matrix visualizer.
+
+  const hasReferenceRelationships = Object.entries(
+    objects,
+  ).some(([id, object]) =>
+    Object.values(object.attributes).some(value => {
+      if (
+        value === null ||
+        typeof value !== 'object' ||
+        Array.isArray(value) ||
+        typeof value.$ref !== 'string'
+      ) {
+        return false
+      }
+
+      return (
+        value.$ref === id ||
+        object.type !== 'list' ||
+        objects[value.$ref]?.type !== 'list'
+      )
+    }),
+  )
+
+  // Do not show object graphs for ordinary arrays
+  // unless meaningful reference relationships exist.
+
+  const showObjectGraph =
+    Boolean(event?.objects_truncated) ||
+    hasSharedReferences ||
+    hasComplexObjects ||
+    hasReferenceRelationships
+
+  // Detect object mutations and pointer changes.
+
+  const objectGraphChanged =
+    showObjectGraph &&
+    (
+      JSON.stringify(objects) !==
+        JSON.stringify(previousEvent?.objects ?? {}) ||
+
+      JSON.stringify(references) !==
+        JSON.stringify(previousEvent?.references ?? {})
+    )
+
+  // ==========================================
+  // RECURSION TREE
+  // ==========================================
+
+  const callTree = useMemo(
+    () =>
+      buildCallTree(
+        trace?.events ?? [],
+        currentStep,
+      ),
+    [trace, currentStep],
+  )
+
+  // ==========================================
+  // ACTIVE VISUALIZATION DETECTION
+  // ==========================================
+
+  const activeTarget = (() => {
+    if (!event) {
+      return null
+    }
+
+    // Priority 1: Exceptions
+
+    if (event.exception) {
+      return 'exception'
+    }
+
+    // Priority 2: Array and matrix mutations
+
+    const changedArray = arrayVariables.find(
+      ([name]) => changedVariables.has(name),
+    )
+
+    if (changedArray) {
+      return `array-${changedArray[0]}`
+    }
+
+    // Priority 3: Object mutations
+
+    if (objectGraphChanged) {
+      return 'objects'
+    }
+
+    // Priority 4: Function calls and returns
+
+    if (
+      callTree.nodes.length > 0 &&
+      (
+        event.event === 'function_call' ||
+        event.event === 'function_return'
+      )
+    ) {
+      return 'recursion'
+    }
+
+    // Priority 5: Main data structure
+
+    if (arrayVariables.length > 0) {
+      return `array-${arrayVariables[0][0]}`
+    }
+
+    // Priority 6: Object references
+
+    if (showObjectGraph) {
+      return 'objects'
+    }
+
+    // Priority 7: Recursion tree
+
+    if (callTree.nodes.length > 0) {
+      return 'recursion'
+    }
+
+    // Priority 8: Scalar variables
+
+    if (scalarVariables.length > 0) {
+      return 'variables'
+    }
+
+    // Fallback
+
+    return 'execution-state'
+  })()
+
+  // ==========================================
+  // AUTOMATIC SCROLLING
+  // ==========================================
+
+  const scrollRef = useAutoFollow({
+    enabled: autoFollow,
+    currentStep,
+    jobId,
+    activeTarget,
+  })
+
+  // ==========================================
+  // EMPTY / LOADING STATE
+  // ==========================================
+
+  if (!event) {
+    return (
+      <div className="visualization-panel">
+        <div className="visualization-empty">
+
+          {isExecuting ? (
+            <>
+              <LoaderCircle
+                size={42}
+                className="loading-spinner"
+              />
+
+              <h3>Executing your code</h3>
+
+              <p>
+                Generating execution trace...
+              </p>
+            </>
+          ) : (
+            <>
+              <Workflow size={48} />
+
+              <h3>
+                {trace
+                  ? 'No execution steps available'
+                  : 'Ready to visualize'}
+              </h3>
+
+              <p>
+                Write your Python code and click
+                Visualize to explore its execution.
+              </p>
+
+              {error && (
+                <p className="console-stderr">
+                  {error}
+                </p>
+              )}
+            </>
+          )}
+
+        </div>
+      </div>
+    )
+  }
+
+  // ==========================================
+  // MAIN VISUALIZATION WORKSPACE
+  // ==========================================
+
+  return (
+    <div className="visualization-layout">
+
+      {/* =====================================
+          AUTO-FOLLOW TOOLBAR
+      ====================================== */}
+
+      <div className="visualization-follow-toolbar">
+
+        <button
+          type="button"
+          className={`auto-follow-button ${
+            autoFollow ? 'active' : ''
+          }`}
+          onClick={() =>
+            setAutoFollow(current => !current)
+          }
+          aria-pressed={autoFollow}
+          title="Automatically follow the active visualization"
+        >
+          <LocateFixed size={14} />
+
+          <span>Auto-follow</span>
+
+          <span className="auto-follow-indicator">
+            {autoFollow ? 'ON' : 'OFF'}
+          </span>
+
+        </button>
+
+      </div>
+
+      {/* =====================================
+          SCROLLABLE TRACE WORKSPACE
+      ====================================== */}
+
+      <div
+        className="trace-workspace"
+        ref={scrollRef}
+      >
+
+        {/* ===================================
+            EXECUTION SUMMARY
+        ==================================== */}
+
+        <div className="trace-summary">
+
+          <div>
+            <h3>Execution Trace</h3>
+
+            <p>
+              {events.length} execution steps
+            </p>
+          </div>
+
+          <span className="trace-status">
+            {status.replaceAll('_', ' ')}
+          </span>
+
+        </div>
+
+        {/* ===================================
+            EXECUTION ERRORS
+        ==================================== */}
+
+        {error && (
+          <section className="trace-card">
+
+            <h3>Execution Error</h3>
+
+            <pre className="console-stderr">
+              {error}
+            </pre>
+
+          </section>
+        )}
+
+        {trace?.error && (
+          <section className="trace-card">
+
+            <h3>{trace.error.type}</h3>
+
+            <pre className="console-stderr">
+              {trace.error.message}
+            </pre>
+
+            {trace.error.line != null && (
+              <p>
+                Source line: {trace.error.line}
+              </p>
+            )}
+
+          </section>
+        )}
+
+        {trace?.limit && (
+          <section className="trace-card">
+
+            <h3>Execution Limit Reached</h3>
+
+            <p>{trace.limit}</p>
+
+          </section>
+        )}
+
+        {/* ===================================
+            CURRENT EXECUTION STATE
+        ==================================== */}
+
+        <section
+          className="trace-card"
+          data-visualization-id="execution-state"
+        >
+
+          <h3>Execution State</h3>
+
+          <div className="execution-state-grid">
+
+            <div>
+              <span>Step</span>
+
+              <strong>
+                {currentStep + 1}/{events.length}
+              </strong>
+            </div>
+
+            <div>
+              <span>Source Line</span>
+
+              <strong>
+                {event.line}
+              </strong>
+            </div>
+
+            <div>
+              <span>Event</span>
+
+              <strong>
+                {event.event.replaceAll('_', ' ')}
+              </strong>
+            </div>
+
+            <div>
+              <span>Depth</span>
+
+              <strong>
+                {event.depth}
+              </strong>
+            </div>
+
+          </div>
+
+          {event.event === 'line' && (
+            <p className="trace-event-note">
+              Next line to execute: {event.line}.
+              Showing state before execution.
+            </p>
+          )}
+
+        </section>
+
+        {/* ===================================
+            RECURSION TREE
+        ==================================== */}
+
+        {callTree.nodes.length > 0 && (
+          <div
+            className="visualization-target"
+            data-visualization-id="recursion"
+          >
+
+            <RecursionTree
+              key={jobId}
+              tree={callTree}
+              onSelectStep={setStep}
+            />
+
+          </div>
+        )}
+
+        {/* ===================================
+            DYNAMIC CALL STACK
+        ==================================== */}
+
+        {callTree.nodes.length > 0 && (
+          <CallStackVisualizer
+            tree={callTree}
+          />
+        )}
+
+        {/* ===================================
+            OBJECT REFERENCE VISUALIZATION
+        ==================================== */}
+
+        {showObjectGraph && (
+          <div
+            className="visualization-target"
+            data-visualization-id="objects"
+          >
+
+            <ObjectVisualizer
+              key={jobId}
+              references={references}
+              objects={objects}
+              previousReferences={
+                previousEvent?.references
+              }
+              previousObjects={
+                previousEvent?.objects
+              }
+              truncated={
+                event.objects_truncated
+              }
+            />
+
+          </div>
+        )}
+
+        {/* ===================================
+            ARRAY AND MATRIX VISUALIZATION
+
+            Only ONE rendering loop.
+            Prevents duplicate visualizations.
+        ==================================== */}
+
+        {arrayVariables.map(([name, value]) => {
+          if (!Array.isArray(value)) {
+            return null
+          }
+
+          return (
+            <section
+              className="trace-card"
+              key={name}
+              data-visualization-id={`array-${name}`}
+            >
+
+              {isMatrix(value) ? (
+                <MatrixVisualizer
+                  name={name}
+                  values={value}
+                  changes={changes}
+                />
+              ) : (
+                <ArrayVisualizer
+                  name={name}
+                  values={value}
+                  changes={changes}
+                />
+              )}
+
+            </section>
+          )
+        })}
+
+        {/* ===================================
+            SCALAR VARIABLES
+        ==================================== */}
+
+        {scalarVariables.length > 0 && (
+          <section
+            className="trace-card"
+            data-visualization-id="variables"
+          >
+
+            <h3>Variables</h3>
+
+            <div className="variable-grid">
+
+              {scalarVariables.map(
+                ([name, value]) => (
+                  <div
+                    key={name}
+                    className={`variable-tile ${
+                      changedVariables.has(name)
+                        ? 'variable-changed'
+                        : ''
+                    }`}
+                  >
+
+                    <span>{name}</span>
+
+                    <code>
+                      {JSON.stringify(value)}
+                    </code>
+
+                  </div>
+                ),
+              )}
+
+            </div>
+
+          </section>
+        )}
+
+        {/* ===================================
+            BASIC CALL STACK FALLBACK
+        ==================================== */}
+
+        {callTree.nodes.length === 0 && (
+          <section className="trace-card">
+
+            <h3>Call Stack</h3>
+
+            <div className="trace-details">
+
+              <span>Current Function</span>
+
+              <strong>
+                {event.function}
+              </strong>
+
+            </div>
+
+            {(event.call_stack ?? []).map(
+              (frame, index) => (
+                <div
+                  className="stack-frame"
+                  key={`${frame}-${index}`}
+                >
+                  {frame}
+                </div>
+              ),
+            )}
+
+          </section>
+        )}
+
+        {/* ===================================
+            VARIABLE CHANGES
+        ==================================== */}
+
+        {changes.length > 0 && (
+          <section className="trace-card">
+
+            <h3>Variable Changes</h3>
+
+            {changes.map((change, index) => (
+              <div
+                className="variable-change-row"
+                key={`${change.name}-${index}`}
+              >
+
+                <div>
+
+                  <strong>
+                    {change.name}
+                  </strong>
+
+                  <span>
+                    {change.type.replaceAll(
+                      '_',
+                      ' ',
+                    )}
+                  </span>
+
+                </div>
+
+                {change.old_value !== undefined && (
+                  <div>
+
+                    <span>Previous</span>
+
+                    <code>
+                      {JSON.stringify(
+                        change.old_value,
+                      )}
+                    </code>
+
+                  </div>
+                )}
+
+                {change.new_value !== undefined && (
+                  <div>
+
+                    <span>Current</span>
+
+                    <code>
+                      {JSON.stringify(
+                        change.new_value,
+                      )}
+                    </code>
+
+                  </div>
+                )}
+
+                {change.value !== undefined && (
+                  <div>
+
+                    <span>Value</span>
+
+                    <code>
+                      {JSON.stringify(
+                        change.value,
+                      )}
+                    </code>
+
+                  </div>
+                )}
+
+              </div>
+            ))}
+
+          </section>
+        )}
+
+        {/* ===================================
+            FUNCTION RETURN VALUE
+        ==================================== */}
+
+        {event.return_value !== undefined &&
+          event.function !== '<module>' && (
+            <section className="trace-card">
+
+              <h3>Return Value</h3>
+
+              <pre className="trace-json">
+                {JSON.stringify(
+                  event.return_value,
+                  null,
+                  2,
+                )}
+              </pre>
+
+            </section>
+          )}
+
+        {/* ===================================
+            EXCEPTION INFORMATION
+        ==================================== */}
+
+        {event.exception && (
+          <section
+            className="trace-card"
+            data-visualization-id="exception"
+          >
+
+            <h3>Exception</h3>
+
+            <div className="trace-details">
+
+              <span>Type</span>
+
+              <strong>
+                {event.exception.type}
+              </strong>
+
+              <span>Message</span>
+
+              <strong className="console-stderr">
+                {event.exception.message}
+              </strong>
+
+            </div>
+
+          </section>
+        )}
+
+      </div>
+
+      {/* =====================================
+          FIXED PLAYBACK CONTROLS
+
+          Outside the scrollable workspace.
+      ====================================== */}
+
+      <PlaybackControls key={jobId} />
+
+    </div>
+  )
+}
+
+========== frontend/src/utils/traceTree.ts ==========
+
+import type {
+  JsonValue,
+  TraceEvent,
+} from '../types/execution'
+
+export interface CallNode {
+  id: string
+  name: string
+  depth: number
+  parentId: string | null
+  arguments: Record<string, JsonValue>
+  variables: Record<string, JsonValue>
+  children: string[]
+  callStep: number
+  returnStep?: number
+  returnValue?: JsonValue
+  status: 'active' | 'returned' | 'unwound'
+}
+
+export interface CallTreeState {
+  nodes: CallNode[]
+  roots: string[]
+  stack: CallNode[]
+  activeId: string | null
+}
+
+export function formatValue(
+  value: JsonValue | undefined,
+): string {
+  if (value === undefined) return 'â€”'
+
+  return JSON.stringify(value)
+}
+
+export function formatCall(node: CallNode): string {
+  const args = Object.entries(node.arguments)
+    .map(([name, value]) => {
+      const formatted = formatValue(value)
+
+      return `${name}=${
+        formatted.length > 30
+          ? `${formatted.slice(0, 27)}...`
+          : formatted
+      }`
+    })
+    .join(', ')
+
+  return `${node.name}(${args})`
+}
+
+export function buildCallTree(
+  events: TraceEvent[],
+  currentStep: number,
+): CallTreeState {
+  const nodes: CallNode[] = []
+  const nodeMap = new Map<string, CallNode>()
+  const roots: string[] = []
+  const stack: CallNode[] = []
+
+  const lastIndex = Math.min(
+    currentStep,
+    events.length - 1,
+  )
+
+  function unwindToDepth(depth: number) {
+    while (
+      stack.length > 0 &&
+      stack[stack.length - 1].depth > depth
+    ) {
+      const removed = stack.pop()
+
+      if (removed?.status === 'active') {
+        removed.status = 'unwound'
+      }
+    }
+  }
+
+  for (let index = 0; index <= lastIndex; index++) {
+    const event = events[index]
+
+    if (!event) continue
+
+    if (event.function === '<module>') {
+      unwindToDepth(event.depth)
+      continue
+    }
+
+    if (
+      event.event === 'function_call' ||
+      event.event === 'call'
+    ) {
+      unwindToDepth(event.depth - 1)
+
+      const parent = stack[stack.length - 1]
+
+      const node: CallNode = {
+        id: `call-${index}`,
+        name: event.function,
+        depth: event.depth,
+        parentId: parent?.id ?? null,
+        arguments: { ...event.arguments },
+        variables: { ...event.variables },
+        children: [],
+        callStep: index,
+        status: 'active',
+      }
+
+      nodes.push(node)
+      nodeMap.set(node.id, node)
+
+      if (parent) {
+        parent.children.push(node.id)
+      } else {
+        roots.push(node.id)
+      }
+
+      stack.push(node)
+
+      continue
+    }
+
+    unwindToDepth(event.depth)
+
+    const frame = stack[stack.length - 1]
+
+    if (
+      !frame ||
+      frame.name !== event.function ||
+      frame.depth !== event.depth
+    ) {
+      continue
+    }
+
+    if (event.variables) {
+      frame.variables = { ...event.variables }
+    }
+
+    if (
+      event.event === 'function_return' ||
+      event.event === 'return'
+    ) {
+      frame.returnStep = index
+      frame.returnValue = event.return_value
+      frame.status = 'returned'
+
+      stack.pop()
+    }
+  }
+
+  return {
+    nodes,
+    roots: roots.filter(id => nodeMap.has(id)),
+    stack: [...stack],
+    activeId: stack[stack.length - 1]?.id ?? null,
+  }
+}
+
+========== frontend/src/utils/dataStructure.ts ==========
+
+import type { JsonValue } from '../types/execution'
+
+export type DataStructureType =
+  | 'scalar'
+  | 'array'
+  | 'matrix'
+  | 'object'
+
+export function isMatrix(
+  value: JsonValue,
+): value is JsonValue[][] {
+  return (
+    Array.isArray(value) &&
+    value.length > 0 &&
+    value.every(row => Array.isArray(row))
+  )
+}
+
+export function detectDataStructure(
+  value: JsonValue,
+): DataStructureType {
+  if (isMatrix(value)) {
+    return 'matrix'
+  }
+
+  if (Array.isArray(value)) {
+    return 'array'
+  }
+
+  if (
+    value !== null &&
+    typeof value === 'object'
+  ) {
+    return 'object'
+  }
+
+  return 'scalar'
+}
+
+========== frontend/src/types/execution.ts ==========
+
+export type JobStatus =
+  | 'queued'
+  | 'running'
+  | 'completed'
+  | 'failed'
+  | 'timed_out'
+  | 'limit_reached'
+
+export type ExecutionMode = 'run' | 'trace'
+
+export type ExecutionStatus =
+  | 'idle'
+  | 'submitting'
+  | 'loading_trace'
+  | 'error'
+  | JobStatus
+
+export type JsonValue =
+  | null
+  | boolean
+  | number
+  | string
+  | JsonValue[]
+  | { [key: string]: JsonValue }
+
+export interface ExecuteResponse {
+  job_id: string
+  status: JobStatus
+  mode: ExecutionMode
+}
+
+export interface Job {
+  job_id: string
+  code: string
+  mode: ExecutionMode
+  status: JobStatus
+
+  stdout: string
+  stderr: string
+
+  exit_code: number
+  duration_ms: number
+  timed_out: boolean
+
+  stdout_truncated: boolean
+  stderr_truncated: boolean
+
+  trace_available: boolean
+  trace_status?: string
+  total_steps: number
+  trace_size_bytes: number
+
+  error?: string
+
+  created_at: string
+  updated_at: string
+}
+
+export interface JobEvent {
+  type: 'job_updated'
+  job_id: string
+  mode: ExecutionMode
+  status: JobStatus
+
+  trace_available: boolean
+  trace_status?: string
+
+  total_steps: number
+  duration_ms: number
+  exit_code: number
+  timed_out: boolean
+
+  error?: string
+  updated_at: string
+}
+
+export interface VariableChange {
+  type: string
+  name: string
+  value?: JsonValue
+  old_value?: JsonValue
+  new_value?: JsonValue
+}
+
+export interface TraceException {
+  type: string
+  message: string
+}
+
+export interface TraceError {
+  type: string
+  message: string
+  line: number | null
+  column?: number
+  function: string
+}
+export interface ObjectReference {
+  $ref: string
+}
+
+export interface ObjectSnapshot {
+  type: string
+  attributes: Record<string, JsonValue>
+}
+
+export interface TraceEvent {
+  step: number
+  line: number
+  event: string
+  function: string
+  depth: number
+
+  call_stack: string[]
+
+  variables?: Record<string, JsonValue>
+  arguments?: Record<string, JsonValue>
+
+  changes?: VariableChange[]
+
+  return_value?: JsonValue
+
+  exception?: TraceException
+
+  references?: Record<string, string>
+
+  objects?: Record<string, ObjectSnapshot>
+
+  objects_truncated?: boolean
+}
+
+export interface TraceResult {
+  status: string
+  limit: string | null
+  error: TraceError | null
+
+  stdout: string
+  stderr: string
+
+  stdout_truncated: boolean
+  stderr_truncated: boolean
+
+  total_steps: number
+  trace_size_bytes: number
+
+  events: TraceEvent[]
+}
+
+export function isTerminalStatus(
+  status: JobStatus,
+): boolean {
+  return [
+    'completed',
+    'failed',
+    'timed_out',
+    'limit_reached',
+  ].includes(status)
+}
+
+========== frontend/src/index.css ==========
+
+
+:root {
+  font-family: Inter, -apple-system, BlinkMacSystemFont,
+    "Segoe UI", sans-serif;
+
+  color: #e2e8f0;
+  background: #0b0e14;
+
+  font-synthesis: none;
+  text-rendering: optimizeLegibility;
+
+  -webkit-font-smoothing: antialiased;
+  -moz-osx-font-smoothing: grayscale;
+
+  color-scheme: dark;
+
+  --background: #0b0e14;
+  --panel: #11151d;
+  --surface: #181d27;
+  --border: #252c39;
+  --muted: #778397;
+  --accent: #60a5fa;
+  --green: #34d399;
+}
+
+* {
+  box-sizing: border-box;
+}
+
+html,
+body,
+#root {
+  width: 100%;
+  height: 100%;
+  margin: 0;
+  overflow: hidden;
+}
+
+button {
+  font: inherit;
+  cursor: pointer;
+}
+
+button:disabled {
+  cursor: not-allowed;
+  opacity: 0.55;
+}
+
+button:focus-visible,
+.resize-handle:focus-visible {
+  outline: 2px solid var(--accent);
+  outline-offset: -2px;
+}
+
+.app-shell {
+  display: flex;
+  flex-direction: column;
+  height: 100dvh;
+  width: 100%;
+  overflow: hidden;
+}
+
+/* Toolbar */
+
+.toolbar {
+  height: 64px;
+  flex-shrink: 0;
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  padding: 0 24px;
+  border-bottom: 1px solid var(--border);
+  background: var(--background);
+}
+
+.brand {
+  display: flex;
+  align-items: center;
+  gap: 12px;
+  font-size: 23px;
+  font-weight: 700;
+  letter-spacing: -0.8px;
+}
+
+.brand-icon {
+  width: 38px;
+  height: 38px;
+  display: grid;
+  place-items: center;
+  background: #17263d;
+  border: 1px solid #294468;
+  color: var(--accent);
+  border-radius: 10px;
+}
+
+.brand-accent {
+  color: var(--accent);
+}
+
+.version {
+  font-size: 11px;
+  font-weight: 500;
+  letter-spacing: 0;
+  color: var(--muted);
+  padding: 4px 7px;
+  border: 1px solid var(--border);
+  border-radius: 5px;
+}
+
+.toolbar-actions {
+  display: flex;
+  align-items: center;
+  gap: 16px;
+}
+
+.language-label {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  color: #9ca9bb;
+  font-size: 13px;
+}
+
+.language-dot {
+  width: 7px;
+  height: 7px;
+  background: #facc15;
+  border-radius: 50%;
+}
+
+.run-button {
+  display: flex;
+  align-items: center;
+  gap: 9px;
+  padding: 10px 18px;
+  border: 0;
+  border-radius: 7px;
+  background: #2563eb;
+  color: white;
+  font-size: 13px;
+  font-weight: 600;
+  transition: background 150ms;
+}
+
+.run-button:not(:disabled):hover {
+  background: #3b82f6;
+}
+
+.icon-button {
+  display: grid;
+  place-items: center;
+  width: 30px;
+  height: 30px;
+  border: none;
+  border-radius: 5px;
+  color: #8c98aa;
+  background: transparent;
+  transition: 150ms;
+}
+
+.icon-button:hover {
+  color: #ffffff;
+  background: #242b38;
+}
+
+/* Workspace */
+
+.workspace {
+  display: flex;
+  flex: 1;
+  min-height: 0;
+  overflow: hidden;
+}
+
+.workspace-panel {
+  display: flex;
+  flex-direction: column;
+  flex-shrink: 1;
+  min-width: 0;
+  min-height: 0;
+  background: var(--panel);
+  overflow: hidden;
+}
+
+.visualization-section {
+  flex: 1;
+}
+
+.panel-header {
+  height: 46px;
+  flex-shrink: 0;
+  padding: 0 14px;
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  border-bottom: 1px solid var(--border);
+}
+
+.panel-title {
+  display: flex;
+  align-items: center;
+  gap: 9px;
+  color: #b8c4d5;
+  font-size: 13px;
+  font-weight: 600;
+}
+
+.panel-title svg {
+  color: var(--accent);
+}
+
+.resize-handle {
+  width: 8px;
+  flex-shrink: 0;
+  background: #0b0e14;
+  border-left: 1px solid var(--border);
+  border-right: 1px solid var(--border);
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  color: #64748b;
+  cursor: col-resize;
+  touch-action: none;
+  user-select: none;
+  transition: background 150ms;
+}
+
+.resize-handle:hover,
+.resize-handle:active {
+  background: #2563eb;
+  color: white;
+}
+
+/* Code editor */
+
+.editor-tabs {
+  display: flex;
+  height: 37px;
+  flex-shrink: 0;
+  background: #0f131b;
+  border-bottom: 1px solid var(--border);
+}
+
+.editor-tab {
+  display: flex;
+  align-items: center;
+  gap: 9px;
+  padding: 0 18px;
+  background: #1e1e1e;
+  border-top: 2px solid var(--accent);
+  border-right: 1px solid var(--border);
+  font-size: 12px;
+}
+
+.python-icon {
+  color: #facc15;
+  font-size: 12px;
+  font-weight: 700;
+}
+
+.code-editor {
+  flex: 1;
+  min-height: 0;
+  overflow: hidden;
+}
+
+/* Console */
+
+.console {
+  flex-shrink: 0;
+  border-top: 1px solid var(--border);
+}
+
+.console-header {
+  display: flex;
+  align-items: center;
+  gap: 9px;
+  width: 100%;
+  padding: 12px 16px;
+  background: #131821;
+  border: 0;
+  color: #a5b2c5;
+  text-align: left;
+  font-size: 12px;
+}
+
+.console-header:hover {
+  background: #1b222e;
+}
+
+.console-toggle {
+  margin-left: auto;
+  font-size: 17px;
+}
+
+.console-content {
+  height: 120px;
+  overflow: auto;
+  padding: 16px;
+  background: #0d1118;
+  font-family: Consolas, monospace;
+  font-size: 13px;
+  line-height: 1.7;
+}
+
+.muted {
+  color: var(--muted);
+}
+
+/* Visualization */
+
+.visualization-panel {
+  flex: 1;
+  min-height: 0;
+  overflow: auto;
+  display: flex;
+  background-image:
+    radial-gradient(#283142 1px, transparent 1px);
+  background-size: 24px 24px;
+}
+
+.visualization-empty {
+  width: 100%;
+  max-width: 460px;
+  margin: auto;
+  padding: 30px;
+  text-align: center;
+}
+
+.visualization-icon {
+  display: grid;
+  place-items: center;
+  width: 84px;
+  height: 84px;
+  margin: 0 auto 24px;
+  border-radius: 22px;
+  background: #17243a;
+  border: 1px solid #2b4163;
+  color: var(--accent);
+  box-shadow: 0 0 50px #2563eb15;
+}
+
+.visualization-empty h2 {
+  margin: 0 0 12px;
+  font-size: 23px;
+  letter-spacing: -0.6px;
+}
+
+.visualization-empty p {
+  color: #8290a5;
+  font-size: 14px;
+  line-height: 1.8;
+  margin-bottom: 28px;
+}
+
+.feature-grid {
+  display: grid;
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+  gap: 10px;
+}
+
+.feature-item {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  padding: 15px;
+  border: 1px solid var(--border);
+  border-radius: 8px;
+  background: #151b25;
+  font-size: 12px;
+  color: #9caabd;
+}
+
+.feature-item svg {
+  color: var(--accent);
+  flex-shrink: 0;
+}
+
+/* Status bar */
+
+.status-bar {
+  height: 29px;
+  flex-shrink: 0;
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  padding: 0 15px;
+  border-top: 1px solid var(--border);
+  background: #0b0e14;
+  font-size: 11px;
+  color: #8794a8;
+}
+
+.status-item,
+.status-right {
+  display: flex;
+  align-items: center;
+  gap: 16px;
+}
+
+.status-dot {
+  width: 7px;
+  height: 7px;
+  background: var(--green);
+  border-radius: 50%;
+  box-shadow: 0 0 8px #34d39950;
+}
+
+::-webkit-scrollbar {
+  width: 7px;
+  height: 7px;
+}
+
+::-webkit-scrollbar-thumb {
+  background: #30394a;
+  border-radius: 5px;
+}
+
+::-webkit-scrollbar-track {
+  background: transparent;
+}
+
+
+
+/* Execution console */
+
+.console-stdout,
+.console-stderr {
+  margin: 0 0 10px;
+  white-space: pre-wrap;
+  overflow-wrap: anywhere;
+  font-family: Consolas, monospace;
+}
+
+.console-stdout {
+  color: #86efac;
+}
+
+.console-stderr {
+  color: #f87171;
+}
+
+.console-meta {
+  margin-top: 12px;
+  font-size: 11px;
+  color: var(--muted);
+}
+
+/* Trace workspace */
+
+.trace-workspace {
+  flex: 1;
+  min-height: 0;
+  overflow: auto;
+  padding: 20px;
+
+  display: flex;
+  flex-direction: column;
+  gap: 14px;
+
+  background-image:
+    radial-gradient(#283142 1px, transparent 1px);
+
+  background-size: 24px 24px;
+}
+
+.trace-summary {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 10px;
+  font-size: 12px;
+  color: var(--muted);
+}
+
+.trace-status {
+  color: var(--accent);
+  background: #17243a;
+  padding: 6px 12px;
+  border-radius: 6px;
+  text-transform: capitalize;
+}
+
+.trace-card {
+  padding: 18px;
+  border: 1px solid var(--border);
+  border-radius: 10px;
+  background: var(--panel);
+}
+
+.trace-card h3 {
+  margin: 0 0 16px;
+  font-size: 13px;
+  font-weight: 600;
+  color: #cbd5e1;
+}
+
+.trace-card p {
+  font-size: 12px;
+}
+
+.trace-details {
+  display: grid;
+  grid-template-columns: 110px minmax(0, 1fr);
+  gap: 12px;
+  font-size: 13px;
+}
+
+.trace-details span {
+  color: var(--muted);
+}
+
+.trace-details strong {
+  font-weight: 500;
+  overflow-wrap: anywhere;
+}
+
+.variable-row {
+  display: flex;
+  align-items: flex-start;
+  justify-content: space-between;
+  gap: 16px;
+
+  padding: 12px;
+  margin-top: 8px;
+
+  background: var(--surface);
+  border: 1px solid var(--border);
+  border-radius: 6px;
+
+  font-family: Consolas, monospace;
+  font-size: 13px;
+}
+
+.variable-row span {
+  color: #c4b5fd;
+  overflow-wrap: anywhere;
+  min-width: 0;
+}
+
+.variable-row code {
+  color: #86efac;
+  text-align: right;
+  overflow-wrap: anywhere;
+  min-width: 0;
+}
+
+.stack-frame {
+  padding: 10px 14px;
+  margin-top: 8px;
+  border-left: 3px solid var(--accent);
+  background: var(--surface);
+  font-family: Consolas, monospace;
+  font-size: 13px;
+}
+
+.trace-json {
+  max-height: 240px;
+  overflow: auto;
+  font-size: 12px;
+  color: #93c5fd;
+  white-space: pre-wrap;
+  overflow-wrap: anywhere;
+}
+
+.trace-controls {
+  position: sticky;
+  bottom: 0;
+
+  display: flex;
+  align-items: center;
+  gap: 12px;
+
+  padding: 12px;
+  background: var(--background);
+  border: 1px solid var(--border);
+  border-radius: 8px;
+
+  font-size: 12px;
+}
+
+.trace-controls input {
+  flex: 1;
+  min-width: 0;
+  accent-color: var(--accent);
+}
+
+.trace-controls span {
+  white-space: nowrap;
+}
+
+
+/* Loading animation */
+
+.loading-spinner {
+  animation: spin 1s linear infinite;
+}
+
+@keyframes spin {
+  from {
+    transform: rotate(0deg);
+  }
+
+  to {
+    transform: rotate(360deg);
+  }
+}
+
+.console-loading {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  margin-bottom: 12px;
+  color: var(--accent);
+}
+
+/* Changed variables */
+
+.variable-changed {
+  border-color: #d97706;
+  background: #d9770610;
+}
+
+.variable-changed code {
+  color: #fbbf24;
+}
+
+/* Execution status */
+
+.status-completed {
+  color: #34d399;
+  background: #34d39915;
+}
+
+.status-failed,
+.status-error {
+  color: #f87171;
+  background: #f8717115;
+}
+
+.status-timed_out,
+.status-limit_reached {
+  color: #fbbf24;
+  background: #fbbf2415;
+}
+
+/* Status bar indicators */
+
+.status-dot-submitting,
+.status-dot-queued,
+.status-dot-running,
+.status-dot-loading_trace {
+  background: #60a5fa;
+  box-shadow: 0 0 8px #60a5fa50;
+  animation: status-pulse 1.2s ease infinite;
+}
+
+.status-dot-completed {
+  background: #34d399;
+}
+
+.status-dot-failed,
+.status-dot-error {
+  background: #f87171;
+  box-shadow: 0 0 8px #f8717150;
+}
+
+.status-dot-timed_out,
+.status-dot-limit_reached {
+  background: #fbbf24;
+  box-shadow: 0 0 8px #fbbf2450;
+}
+
+@keyframes status-pulse {
+  0%, 100% {
+    opacity: 1;
+  }
+
+  50% {
+    opacity: 0.4;
+  }
+}
+
+
+/* ==================================
+   Algorithm Visualization
+================================== */
+
+.visualization-layout {
+  display: flex;
+  flex-direction: column;
+  flex: 1;
+  min-height: 0;
+  overflow: hidden;
+}
+
+.visualization-layout .trace-workspace {
+  flex: 1;
+  min-height: 0;
+  overflow-y: auto;
+}
+
+/* Compact execution state */
+
+.execution-state-compact {
+  display: grid;
+  grid-template-columns:
+    repeat(4, minmax(0, 1fr));
+
+  gap: 10px;
+  padding: 14px;
+
+  background: var(--panel);
+  border: 1px solid var(--border);
+  border-radius: 9px;
+}
+
+.execution-state-compact > div {
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+  min-width: 0;
+}
+
+.execution-state-compact span {
+  font-size: 11px;
+  color: var(--muted);
+}
+
+.execution-state-compact strong {
+  font-size: 15px;
+  font-weight: 600;
+  overflow-wrap: anywhere;
+}
+
+.execution-line-info {
+  font-size: 12px;
+  color: #8290a5;
+}
+
+/* Array visualization */
+
+.array-visualizer {
+  display: flex;
+  flex-direction: column;
+  gap: 18px;
+  min-width: 0;
+}
+
+.array-header {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 12px;
+}
+
+.array-title {
+  display: flex;
+  align-items: center;
+  gap: 12px;
+}
+
+.array-title > span {
+  font-family: Consolas, monospace;
+  font-size: 16px;
+  font-weight: 600;
+  color: #c4b5fd;
+}
+
+.array-title small {
+  font-size: 11px;
+  color: var(--muted);
+}
+
+.array-view-toggle {
+  display: flex;
+  gap: 3px;
+  padding: 3px;
+  border: 1px solid var(--border);
+  border-radius: 7px;
+  background: var(--background);
+}
+
+.array-view-toggle button {
+  display: grid;
+  place-items: center;
+
+  width: 32px;
+  height: 29px;
+
+  border: 0;
+  border-radius: 4px;
+
+  color: var(--muted);
+  background: transparent;
+}
+
+.array-view-toggle .view-active {
+  background: #233958;
+  color: #93c5fd;
+}
+
+.array-bars {
+  display: flex;
+  align-items: flex-end;
+  gap: 10px;
+
+  min-height: 230px;
+  overflow-x: auto;
+
+  padding: 12px 6px;
+}
+
+.array-bar-column {
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+
+  flex: 1 0 40px;
+  max-width: 100px;
+  min-width: 40px;
+  gap: 9px;
+}
+
+.array-bar-value {
+  font-size: 13px;
+  font-family: Consolas, monospace;
+  font-weight: 600;
+}
+
+.array-bar-track {
+  position: relative;
+  height: 170px;
+  width: 100%;
+}
+
+.array-zero-axis {
+  position: absolute;
+  left: 0;
+  right: 0;
+  height: 1px;
+  background: #475569;
+}
+
+.array-bar {
+  position: absolute;
+  left: 8%;
+  width: 84%;
+
+  background:
+    linear-gradient(
+      180deg,
+      #60a5fa,
+      #2563eb
+    );
+
+  border-radius: 5px;
+
+  transition:
+    height 250ms ease,
+    bottom 250ms ease,
+    background-color 200ms ease;
+}
+
+.array-bar-changed {
+  background:
+    linear-gradient(
+      180deg,
+      #fbbf24,
+      #d97706
+    );
+
+  box-shadow: 0 0 15px #f59e0b30;
+}
+
+.array-index {
+  color: var(--muted);
+  font-family: Consolas, monospace;
+  font-size: 11px;
+}
+
+.array-cells {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 12px;
+  padding: 12px 0;
+}
+
+.array-cell-column {
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  gap: 8px;
+}
+
+.array-cell {
+  display: grid;
+  place-items: center;
+
+  min-width: 52px;
+  min-height: 52px;
+  max-width: 160px;
+
+  padding: 10px;
+
+  border: 1px solid #3b82f6;
+  border-radius: 7px;
+
+  background: #172b47;
+  color: #dbeafe;
+
+  font-family: Consolas, monospace;
+  font-size: 14px;
+
+  overflow-wrap: anywhere;
+
+  transition:
+    background 200ms ease,
+    border-color 200ms ease;
+}
+
+.array-cell-changed {
+  background: #493318;
+  border-color: #f59e0b;
+  color: #fde68a;
+}
+
+.array-empty {
+  padding: 20px;
+  color: var(--muted);
+  text-align: center;
+}
+
+.array-legend {
+  display: flex;
+  justify-content: center;
+  flex-wrap: wrap;
+  gap: 20px;
+
+  font-size: 11px;
+  color: var(--muted);
+}
+
+.array-legend > span {
+  display: flex;
+  align-items: center;
+  gap: 7px;
+}
+
+.array-legend i {
+  width: 9px;
+  height: 9px;
+  border-radius: 2px;
+}
+
+.legend-normal {
+  background: #3b82f6;
+}
+
+.legend-changed {
+  background: #f59e0b;
+}
+
+/* Variable cards */
+
+.variable-grid {
+  display: grid;
+  grid-template-columns:
+    repeat(auto-fit, minmax(100px, 1fr));
+
+  gap: 10px;
+}
+
+.variable-tile {
+  display: flex;
+  flex-direction: column;
+  gap: 12px;
+
+  padding: 14px;
+
+  background: var(--surface);
+  border: 1px solid var(--border);
+  border-radius: 8px;
+
+  min-width: 0;
+}
+
+.variable-tile > span {
+  color: #c4b5fd;
+  font-family: Consolas, monospace;
+  font-size: 12px;
+  overflow-wrap: anywhere;
+}
+
+.variable-tile > strong {
+  color: #86efac;
+  font-family: Consolas, monospace;
+  font-size: 18px;
+  font-weight: 500;
+  overflow-wrap: anywhere;
+}
+
+.variable-tile-changed {
+  background: #d9770610;
+  border-color: #d97706;
+}
+
+.variable-tile-changed > strong {
+  color: #fbbf24;
+}
+
+/* Variable change history */
+
+.change-row {
+  padding: 12px;
+  margin-bottom: 8px;
+
+  background: var(--surface);
+  border: 1px solid var(--border);
+  border-radius: 6px;
+
+  font-family: Consolas, monospace;
+  font-size: 12px;
+
+  overflow-wrap: anywhere;
+}
+
+.change-header {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 10px;
+
+  margin-bottom: 10px;
+}
+
+.change-header strong {
+  color: #c4b5fd;
+}
+
+.change-header span {
+  font-size: 11px;
+  color: var(--muted);
+}
+
+.change-old {
+  padding: 6px;
+  color: #f87171;
+  background: #dc262610;
+  margin-bottom: 4px;
+}
+
+.change-new {
+  padding: 6px;
+  color: #86efac;
+  background: #16a34a10;
+}
+
+/* Monaco execution highlighting */
+
+.execution-line-highlight {
+  background: #2563eb25 !important;
+}
+
+.execution-line-decoration {
+  border-left: 3px solid #60a5fa;
+}
+
+.execution-line-glyph {
+  background: #60a5fa;
+  width: 8px !important;
+  height: 8px !important;
+  margin-top: 6px;
+  margin-left: 4px;
+  border-radius: 50%;
+}
+
+/* Fixed playback controls */
+
+.playback-panel {
+  flex-shrink: 0;
+
+  display: flex;
+  flex-direction: column;
+  gap: 10px;
+
+  padding: 14px 20px;
+
+  border-top: 1px solid var(--border);
+  background: #0d1118;
+}
+
+.playback-progress {
+  display: flex;
+  justify-content: space-between;
+
+  color: #9ca9bb;
+  font-size: 12px;
+}
+
+.playback-slider {
+  width: 100%;
+  height: 5px;
+  margin: 6px 0;
+
+  accent-color: #60a5fa;
+  cursor: pointer;
+}
+
+.playback-actions {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 12px;
+}
+
+.playback-buttons {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+}
+
+.playback-play {
+  display: grid;
+  place-items: center;
+
+  width: 40px;
+  height: 40px;
+
+  border: 0;
+  border-radius: 50%;
+
+  background: #2563eb;
+  color: white;
+
+  transition: background 150ms;
+}
+
+.playback-play:hover {
+  background: #3b82f6;
+}
+
+.playback-speed {
+  padding: 7px 10px;
+
+  background: var(--surface);
+  border: 1px solid var(--border);
+  border-radius: 6px;
+
+  color: #cbd5e1;
+  font-size: 12px;
+
+  cursor: pointer;
+}
+
+@media (max-width: 900px) {
+  .execution-state-compact {
+    grid-template-columns:
+      repeat(2, minmax(0, 1fr));
+  }
+
+  .playback-buttons {
+    gap: 2px;
+  }
+
+  .playback-panel {
+    padding: 12px;
+  }
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .array-bar,
+  .array-cell {
+    transition: none;
+  }
+}
+
+
+/* =========================================
+   RECURSION TREE & CALL STACK
+========================================= */
+
+.recursion-card,
+.callstack-card {
+  min-width: 0;
+  flex-shrink: 0;
+}
+
+.recursion-header {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 12px;
+  flex-wrap: wrap;
+  margin-bottom: 14px;
+}
+
+.recursion-title {
+  display: flex;
+  align-items: center;
+  gap: 9px;
+  color: #60a5fa;
+}
+
+.recursion-title h3 {
+  margin: 0;
+  color: #e2e8f0;
+  font-size: 14px;
+}
+
+.recursion-zoom {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+}
+
+.recursion-zoom span {
+  color: #94a3b8;
+  font-size: 11px;
+  min-width: 38px;
+  text-align: center;
+}
+
+.recursion-stats {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 8px;
+  margin-bottom: 14px;
+}
+
+.recursion-stats span,
+.callstack-depth {
+  padding: 5px 10px;
+  border: 1px solid #263244;
+  border-radius: 6px;
+  background: #111b29;
+  color: #94a3b8;
+  font-size: 11px;
+}
+
+.recursion-canvas {
+  width: 100%;
+  min-height: 220px;
+  max-height: 460px;
+  overflow: auto;
+  border: 1px solid #263244;
+  border-radius: 9px;
+  background-color: #0b1018;
+  background-image:
+    radial-gradient(
+      #253044 1px,
+      transparent 1px
+    );
+  background-size: 20px 20px;
+}
+
+.recursion-canvas svg {
+  display: block;
+  max-width: none;
+  flex-shrink: 0;
+}
+
+.recursion-edge {
+  fill: none;
+  stroke: #475569;
+  stroke-width: 1.7;
+}
+
+.recursion-edge.returned {
+  stroke: #34d399;
+  stroke-opacity: 0.6;
+}
+
+.recursion-node {
+  cursor: pointer;
+  outline: none;
+}
+
+.recursion-node rect {
+  fill: #142033;
+  stroke: #3b82f6;
+  stroke-width: 1.5;
+  transition:
+    fill 180ms ease,
+    stroke 180ms ease;
+}
+
+.recursion-node:hover rect,
+.recursion-node:focus-visible rect {
+  stroke-width: 3;
+}
+
+.recursion-node.current rect {
+  fill: #352714;
+  stroke: #f59e0b;
+  stroke-width: 2;
+}
+
+.recursion-node.returned rect {
+  fill: #102b24;
+  stroke: #34d399;
+}
+
+.recursion-node.unwound rect {
+  fill: #252a35;
+  stroke: #94a3b8;
+}
+
+.recursion-node-label {
+  fill: #e2e8f0;
+  font-size: 12px;
+  font-family: monospace;
+  font-weight: 600;
+}
+
+.recursion-node-status {
+  fill: #94a3b8;
+  font-size: 11px;
+}
+
+.recursion-node.current
+.recursion-node-status {
+  fill: #fbbf24;
+}
+
+.recursion-node.returned
+.recursion-node-status {
+  fill: #34d399;
+}
+
+.recursion-legend {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 16px;
+  margin-top: 15px;
+}
+
+.recursion-legend span {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  font-size: 11px;
+  color: #94a3b8;
+}
+
+.recursion-legend i {
+  width: 8px;
+  height: 8px;
+  border-radius: 50%;
+}
+
+.legend-current {
+  background: #f59e0b;
+}
+
+.legend-waiting {
+  background: #3b82f6;
+}
+
+.legend-returned {
+  background: #34d399;
+}
+
+.legend-unwound {
+  background: #94a3b8;
+}
+
+.recursion-hint,
+.recursion-limit {
+  margin-top: 12px;
+  font-size: 11px;
+  color: #64748b;
+}
+
+.recursion-limit {
+  color: #fbbf24;
+}
+
+/* Call stack */
+
+.callstack-container {
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+  padding: 12px;
+  border: 1px solid #263244;
+  border-radius: 8px;
+  background: #0b1018;
+}
+
+.callstack-direction {
+  padding: 5px;
+  color: #64748b;
+  text-align: center;
+  font-size: 10px;
+  letter-spacing: 1.5px;
+}
+
+.callstack-frame {
+  padding: 13px;
+  border: 1px solid #30425e;
+  border-left: 3px solid #3b82f6;
+  border-radius: 7px;
+  background: #131d2c;
+}
+
+.callstack-frame.active {
+  border-color: #b7791f;
+  border-left-color: #f59e0b;
+  background: #251e14;
+}
+
+.callstack-frame-header {
+  display: flex;
+  justify-content: space-between;
+  align-items: flex-start;
+  gap: 10px;
+}
+
+.callstack-frame-header strong {
+  min-width: 0;
+  overflow-wrap: anywhere;
+  color: #e2e8f0;
+  font-family: monospace;
+  font-size: 12px;
+}
+
+.callstack-frame-header span {
+  color: #94a3b8;
+  font-size: 10px;
+  flex-shrink: 0;
+}
+
+.callstack-frame.active
+.callstack-frame-header span {
+  color: #fbbf24;
+}
+
+.callstack-variables {
+  display: grid;
+  grid-template-columns:
+    repeat(auto-fit, minmax(100px, 1fr));
+  gap: 8px;
+  margin-top: 12px;
+}
+
+.callstack-variable {
+  min-width: 0;
+  padding: 8px;
+  border: 1px solid #263244;
+  border-radius: 5px;
+  background: #0b1018;
+}
+
+.callstack-variable span {
+  display: block;
+  color: #94a3b8;
+  font-size: 10px;
+  margin-bottom: 5px;
+}
+
+.callstack-variable code {
+  display: block;
+  color: #60a5fa;
+  font-size: 12px;
+  overflow-wrap: anywhere;
+  white-space: pre-wrap;
+}
+
+.callstack-empty {
+  padding: 25px;
+  border: 1px dashed #263244;
+  border-radius: 8px;
+  text-align: center;
+  color: #64748b;
+  font-size: 12px;
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .recursion-node rect {
+    transition: none;
+  }
+}
+
+/* =========================================
+   MATRIX VISUALIZATION
+========================================= */
+
+.matrix-visualizer {
+  min-width: 0;
+}
+
+.matrix-scroll {
+  max-width: 100%;
+  max-height: 460px;
+  overflow: auto;
+  padding: 16px;
+  border: 1px solid #263244;
+  border-radius: 8px;
+  background: #0b1018;
+}
+
+.matrix-grid {
+  display: grid;
+  gap: 5px;
+  width: max-content;
+  min-width: min-content;
+}
+
+.matrix-row {
+  display: contents;
+}
+
+.matrix-index {
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  min-height: 24px;
+  color: #64748b;
+  font-family: monospace;
+  font-size: 11px;
+}
+
+.matrix-cell {
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  min-width: 0;
+  overflow: hidden;
+  padding: 4px;
+  border: 1px solid #30486a;
+  border-radius: 5px;
+  background: #142033;
+  color: #e2e8f0;
+  font-family: monospace;
+  font-size: 12px;
+  overflow-wrap: anywhere;
+  text-align: center;
+  transition:
+    background 180ms ease,
+    border-color 180ms ease;
+}
+
+.matrix-cell.changed {
+  border-color: #f59e0b;
+  background: #352714;
+  color: #fbbf24;
+  font-weight: 600;
+}
+
+.matrix-cell.missing {
+  border-style: dashed;
+  border-color: #263244;
+  background: transparent;
+  color: #475569;
+}
+
+.matrix-cell:hover {
+  border-color: #60a5fa;
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .matrix-cell {
+    transition: none;
+  }
+}
+
+
+/* =========================================
+   OBJECT REFERENCE VISUALIZATION
+========================================= */
+
+.object-card {
+  min-width: 0;
+  flex-shrink: 0;
+}
+
+.object-canvas {
+  width: 100%;
+  max-height: 480px;
+  overflow: auto;
+
+  border: 1px solid #263244;
+  border-radius: 8px;
+
+  background-color: #0b1018;
+
+  background-image:
+    radial-gradient(
+      #253044 1px,
+      transparent 1px
+    );
+
+  background-size: 20px 20px;
+}
+
+.object-canvas svg {
+  display: block;
+  max-width: none;
+}
+
+/* Reference edges */
+
+.object-edge {
+  fill: none;
+  stroke: #64748b;
+  stroke-width: 1.6;
+}
+
+/* Variable references */
+
+.object-root rect {
+  fill: #142033;
+  stroke: #60a5fa;
+  stroke-width: 1.4;
+}
+
+.object-root text {
+  fill: #e2e8f0;
+  font-family: monospace;
+  font-size: 12px;
+}
+
+.object-root.changed rect {
+  fill: #352714;
+  stroke: #f59e0b;
+}
+
+/* Object nodes */
+
+.object-node rect {
+  fill: #142033;
+  stroke: #3b82f6;
+  stroke-width: 1.5;
+
+  transition:
+    fill 180ms ease,
+    stroke 180ms ease;
+}
+
+.object-node.changed rect {
+  fill: #352714;
+  stroke: #f59e0b;
+}
+
+/* Object metadata */
+
+.object-type {
+  fill: #e2e8f0;
+  font-family: monospace;
+  font-size: 14px;
+  font-weight: 600;
+}
+
+.object-id {
+  fill: #94a3b8;
+  font-family: monospace;
+  font-size: 10px;
+}
+
+.object-attribute {
+  fill: #cbd5e1;
+  font-family: monospace;
+  font-size: 11px;
+}
+
+.object-reference {
+  fill: #60a5fa;
+  font-family: monospace;
+  font-size: 11px;
+}
+
+/* Accessibility */
+
+@media (prefers-reduced-motion: reduce) {
+  .object-node rect {
+    transition: none;
+  }
+}
+
+/* =========================================
+   VISUALIZATION SCROLL MANAGEMENT
+========================================= */
+
+.visualization-layout {
+  display: flex;
+  flex-direction: column;
+
+  flex: 1;
+
+  width: 100%;
+  height: 100%;
+
+  min-width: 0;
+  min-height: 0;
+
+  overflow: hidden;
+}
+
+.trace-workspace {
+  flex: 1;
+
+  min-height: 0;
+  min-width: 0;
+
+  overflow-y: auto;
+  overflow-x: hidden;
+
+  overscroll-behavior: contain;
+
+  scrollbar-width: thin;
+  scrollbar-color: #475569 #0b1018;
+}
+
+.trace-workspace > * {
+  flex-shrink: 0;
+}
+
+.trace-workspace::-webkit-scrollbar {
+  width: 7px;
+}
+
+.trace-workspace::-webkit-scrollbar-track {
+  background: #0b1018;
+}
+
+.trace-workspace::-webkit-scrollbar-thumb {
+  background: #475569;
+  border-radius: 8px;
+}
+
+.trace-workspace::-webkit-scrollbar-thumb:hover {
+  background: #64748b;
+}
+
+.visualization-layout > :last-child:not(.trace-workspace) {
+  flex-shrink: 0;
+}

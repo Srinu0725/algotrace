@@ -1,0 +1,1976 @@
+﻿
+========== frontend/src/hooks/useAutoFollow.ts ==========
+
+import { useLayoutEffect, useRef } from 'react'
+
+interface AutoFollowOptions {
+  enabled: boolean
+  currentStep: number
+  jobId: string | null
+  activeTarget: string | null
+}
+
+export default function useAutoFollow({
+  enabled,
+  currentStep,
+  jobId,
+  activeTarget,
+}: AutoFollowOptions) {
+  const containerRef = useRef<HTMLDivElement>(null)
+
+  // Reset scrolling whenever a new execution starts.
+  useLayoutEffect(() => {
+    const container = containerRef.current
+
+    if (container) {
+      container.scrollTop = 0
+    }
+  }, [jobId])
+
+  // Follow the currently active visualization.
+  useLayoutEffect(() => {
+    if (!enabled || !activeTarget) {
+      return
+    }
+
+    const container = containerRef.current
+
+    if (!container) {
+      return
+    }
+
+    const target = Array.from(
+      container.querySelectorAll<HTMLElement>(
+        '[data-visualization-id]',
+      ),
+    ).find(
+      element =>
+        element.dataset.visualizationId === activeTarget,
+    )
+
+    if (!target) {
+      return
+    }
+
+    const containerRect =
+      container.getBoundingClientRect()
+
+    const targetRect =
+      target.getBoundingClientRect()
+
+    const visibleTop =
+      containerRect.top + container.clientTop
+
+    const visibleBottom =
+      visibleTop + container.clientHeight
+
+    const fullyVisible =
+      targetRect.top >= visibleTop &&
+      targetRect.bottom <= visibleBottom
+
+    if (fullyVisible) {
+      return
+    }
+
+    const oversized =
+      targetRect.height > container.clientHeight
+
+    // Do not repeatedly reposition large visualizations.
+    if (
+      oversized &&
+      targetRect.top >= visibleTop &&
+      targetRect.top < visibleBottom
+    ) {
+      return
+    }
+
+    const nextScrollTop =
+      container.scrollTop +
+      targetRect.top -
+      visibleTop -
+      12
+
+    container.scrollTop = Math.max(
+      0,
+      nextScrollTop,
+    )
+  }, [
+    enabled,
+    currentStep,
+    jobId,
+    activeTarget,
+  ])
+
+  return containerRef
+}
+
+========== frontend/src/hooks/usePlayback.ts ==========
+
+import { useCallback, useEffect, useState } from 'react'
+
+import { useExecutionStore } from '../store/executionStore'
+
+const BASE_DELAY = 700
+
+export const PLAYBACK_SPEEDS = [
+  0.25,
+  0.5,
+  1,
+  1.5,
+  2,
+  4,
+] as const
+
+export function usePlayback() {
+  // ==========================================
+  // EXECUTION STORE
+  // ==========================================
+
+  const trace = useExecutionStore(state => state.trace)
+
+  const jobId = useExecutionStore(state => state.jobId)
+
+  const currentStep = useExecutionStore(
+    state => state.currentStep,
+  )
+
+  const isExecuting = useExecutionStore(
+    state => state.isExecuting,
+  )
+
+  const setStep = useExecutionStore(
+    state => state.setStep,
+  )
+
+  // ==========================================
+  // PLAYBACK STATE
+  // ==========================================
+
+  const [playingTrace, setPlayingTrace] =
+    useState<typeof trace>(null)
+
+  const [speed, updateSpeed] = useState(1)
+
+  const totalSteps = trace?.events.length ?? 0
+
+  const lastStep = Math.max(0, totalSteps - 1)
+
+  const hasTrace = Boolean(trace) && totalSteps > 0
+
+  const isFirstStep = currentStep <= 0
+
+  const isLastStep = currentStep >= lastStep
+
+  const canPlay = hasTrace && !isExecuting
+
+  const isPlaying =
+    canPlay &&
+    playingTrace === trace &&
+    !isLastStep
+
+  const progress = totalSteps > 0
+    ? ((currentStep + 1) / totalSteps) * 100
+    : 0
+
+  // ==========================================
+  // SPEED CONTROL
+  // ==========================================
+
+  const setSpeed = useCallback((value: number) => {
+    if (!Number.isFinite(value) || value <= 0) {
+      return
+    }
+
+    updateSpeed(
+      Math.max(0.25, Math.min(4, value)),
+    )
+  }, [])
+
+  // ==========================================
+  // PAUSE
+  // ==========================================
+
+  const pause = useCallback(() => {
+    setPlayingTrace(null)
+  }, [])
+
+  // ==========================================
+  // PLAY
+  // ==========================================
+
+  const play = useCallback(() => {
+    if (!canPlay || totalSteps <= 1) {
+      return
+    }
+
+    // Replay from the beginning if execution
+    // playback has already finished.
+
+    if (currentStep >= lastStep) {
+      setStep(0)
+    }
+
+    setPlayingTrace(trace)
+
+  }, [
+    canPlay,
+    totalSteps,
+    currentStep,
+    lastStep,
+    setStep,
+    trace,
+  ])
+
+  // ==========================================
+  // TOGGLE PLAYBACK
+  // ==========================================
+
+  const toggle = useCallback(() => {
+    if (isPlaying) {
+      pause()
+    } else {
+      play()
+    }
+  }, [isPlaying, pause, play])
+
+  // ==========================================
+  // SEEK TO A SPECIFIC EXECUTION STEP
+  // ==========================================
+
+  const seek = useCallback((step: number) => {
+    if (!canPlay || !Number.isFinite(step)) {
+      return
+    }
+
+    pause()
+
+    const nextStep = Math.max(
+      0,
+      Math.min(
+        lastStep,
+        Math.trunc(step),
+      ),
+    )
+
+    setStep(nextStep)
+
+  }, [
+    canPlay,
+    lastStep,
+    pause,
+    setStep,
+  ])
+
+  // ==========================================
+  // MANUAL STEP NAVIGATION
+  // ==========================================
+
+  const next = useCallback(() => {
+    seek(currentStep + 1)
+  }, [seek, currentStep])
+
+  const previous = useCallback(() => {
+    seek(currentStep - 1)
+  }, [seek, currentStep])
+
+  const restart = useCallback(() => {
+    seek(0)
+  }, [seek])
+
+  const finish = useCallback(() => {
+    seek(lastStep)
+  }, [seek, lastStep])
+
+  // ==========================================
+  // AUTOMATIC PLAYBACK ENGINE
+  // ==========================================
+
+  useEffect(() => {
+    if (!isPlaying || !trace || isExecuting) {
+      return
+    }
+
+    const delay = BASE_DELAY / speed
+
+    // Capture the execution identity so an old
+    // timer cannot update a newer execution.
+
+    const activeTrace = trace
+
+    const activeJobId = jobId
+
+    const timer = window.setTimeout(() => {
+
+      const latestState =
+        useExecutionStore.getState()
+
+      // Prevent stale execution updates.
+
+      if (
+        latestState.trace !== activeTrace ||
+        latestState.jobId !== activeJobId ||
+        latestState.isExecuting
+      ) {
+        return
+      }
+
+      // Prevent a scheduled timer from overriding
+      // a manually selected execution step.
+
+      if (latestState.currentStep !== currentStep) {
+        return
+      }
+
+      const nextStep = Math.min(
+        latestState.currentStep + 1,
+        lastStep,
+      )
+
+      latestState.setStep(nextStep)
+
+      // Stop automatically after the final step.
+
+      if (nextStep >= lastStep) {
+        setPlayingTrace(null)
+      }
+
+    }, delay)
+
+    // Cancel the previous timer whenever the step,
+    // speed, trace or playback state changes.
+
+    return () => {
+      window.clearTimeout(timer)
+    }
+
+  }, [
+    isPlaying,
+    isExecuting,
+    trace,
+    jobId,
+    currentStep,
+    lastStep,
+    speed,
+  ])
+
+  // ==========================================
+  // PUBLIC PLAYBACK CONTROLS
+  // ==========================================
+
+  return {
+    // Execution state
+
+    currentStep,
+    totalSteps,
+    lastStep,
+    hasTrace,
+    canPlay,
+    progress,
+
+    // Playback state
+
+    isPlaying,
+    playing: isPlaying,
+    speed,
+
+    // Boundary state
+
+    isFirstStep,
+    isLastStep,
+
+    canGoNext:
+      canPlay && !isLastStep,
+
+    canGoPrevious:
+      canPlay && !isFirstStep,
+
+    // Playback actions
+
+    play,
+    pause,
+    toggle,
+    togglePlayback: toggle,
+
+    // Speed control
+
+    setSpeed,
+    playbackSpeeds: PLAYBACK_SPEEDS,
+
+    // Navigation
+
+    seek,
+    restart,
+    finish,
+    next,
+    previous,
+
+    // Compatibility aliases
+
+    nextStep: next,
+    previousStep: previous,
+    goToStep: seek,
+    goToStart: restart,
+    goToEnd: finish,
+  }
+}
+
+export default usePlayback
+
+========== frontend/src/components/workspace/Workspace.tsx ==========
+
+
+import { useRef, useState } from 'react'
+import type { PointerEvent } from 'react'
+import { Link } from 'react-router-dom'
+import {
+  Code2,
+  Play,
+  Maximize2,
+  Minimize2,
+  RotateCcw,
+  Terminal,
+  Workflow,
+  GripVertical,
+  LoaderCircle,
+} from 'lucide-react'
+
+import { useExecutionStore } from '../../store/executionStore'
+
+import CodeEditor from '../editor/CodeEditor'
+import VisualizationPanel from '../visualization/VisualizationPanel'
+
+const DEFAULT_CODE = `# Bubble Sort
+
+arr = [5, 3, 8, 1, 2]
+
+n = len(arr)
+
+for i in range(n):
+    for j in range(n - i - 1):
+        if arr[j] > arr[j + 1]:
+            arr[j], arr[j + 1] = arr[j + 1], arr[j]
+
+print(arr)
+`
+
+type PanelMode =
+  | 'split'
+  | 'editor'
+  | 'visualization'
+
+export default function Workspace() {
+  // Workspace state
+
+  const [code, setCode] = useState(DEFAULT_CODE)
+
+  const [split, setSplit] = useState(50)
+
+  const [panelMode, setPanelMode] =
+    useState<PanelMode>('split')
+
+  const [showConsole, setShowConsole] =
+    useState(true)
+
+  const workspaceRef =
+    useRef<HTMLDivElement>(null)
+
+  // Execution state
+
+  const run = useExecutionStore(
+    (state) => state.run,
+  )
+
+  const reset = useExecutionStore(
+    (state) => state.reset,
+  )
+
+  const status = useExecutionStore(
+    (state) => state.status,
+  )
+
+  const job = useExecutionStore(
+    (state) => state.job,
+  )
+
+  const trace = useExecutionStore(
+    (state) => state.trace,
+  )
+
+  const error = useExecutionStore(
+    (state) => state.error,
+  )
+
+  const isExecuting = useExecutionStore(
+    (state) => state.isExecuting,
+  )
+
+  // Update editor content
+
+  function updateCode(value: string) {
+    if (isExecuting || value === code) {
+      return
+    }
+
+    reset()
+    setCode(value)
+  }
+
+  // Execute Python code
+
+  function handleRun() {
+    if (isExecuting || !code.trim()) {
+      return
+    }
+
+    setShowConsole(true)
+
+    // Ensure visualization is visible
+    if (panelMode === 'editor') {
+      setPanelMode('split')
+    }
+
+    void run(code)
+  }
+
+  // Reset code and execution state
+
+  function handleReset() {
+    if (isExecuting) return
+
+    reset()
+    setCode(DEFAULT_CODE)
+  }
+
+  // Resize workspace panels
+
+  function resize(
+    event: PointerEvent<HTMLDivElement>,
+  ) {
+    if (
+      !event.currentTarget.hasPointerCapture(
+        event.pointerId,
+      )
+    ) {
+      return
+    }
+
+    const workspace = workspaceRef.current
+
+    if (!workspace) return
+
+    const rect =
+      workspace.getBoundingClientRect()
+
+    if (rect.width === 0) return
+
+    const percentage =
+      ((event.clientX - rect.left) /
+        rect.width) *
+      100
+
+    setSplit(
+      Math.min(
+        75,
+        Math.max(25, percentage),
+      ),
+    )
+  }
+
+  // Maximize or restore panels
+
+  function togglePanel(
+    panel: 'editor' | 'visualization',
+  ) {
+    setPanelMode((current) =>
+      current === panel ? 'split' : panel,
+    )
+  }
+
+  return (
+    <div className="app-shell">
+      {/* Main toolbar */}
+
+      <header className="toolbar">
+        <Link
+            to="/"
+            className="brand"
+            style={{
+                textDecoration: 'none',
+                color: 'inherit',
+            }}
+            title="Back to AlgoTrace homepage"
+            >
+            <div className="brand-icon">
+                <Code2 size={24} />
+            </div>
+
+            <span>
+                Algo
+                <span className="brand-accent">
+                Trace
+                </span>
+            </span>
+
+            <span className="version">
+                v0.1
+            </span>
+            </Link>
+
+        <div className="toolbar-actions">
+          <span className="language-label">
+            <span className="language-dot" />
+            Python 3.12
+          </span>
+
+          {/* Reset button */}
+
+          <button
+            className="icon-button"
+            title="Reset code"
+            aria-label="Reset code"
+            disabled={isExecuting}
+            onClick={handleReset}
+          >
+            <RotateCcw size={17} />
+          </button>
+
+          {/* Visualize button */}
+
+          <button
+            className="run-button"
+            disabled={
+              isExecuting || !code.trim()
+            }
+            onClick={handleRun}
+            title="Execute and visualize Python code"
+          >
+            {isExecuting ? (
+              <LoaderCircle
+                size={16}
+                className="loading-spinner"
+              />
+            ) : (
+              <Play
+                size={16}
+                fill="currentColor"
+              />
+            )}
+
+            {isExecuting
+              ? 'Executing...'
+              : 'Visualize'}
+          </button>
+        </div>
+      </header>
+
+      {/* Main workspace */}
+
+      <main
+        ref={workspaceRef}
+        className="workspace"
+      >
+        {/* Left panel: Code editor */}
+
+        {panelMode !== 'visualization' && (
+          <section
+            className="workspace-panel"
+            style={{
+              flexBasis:
+                panelMode === 'editor'
+                  ? '100%'
+                  : `${split}%`,
+            }}
+          >
+            {/* Editor header */}
+
+            <div className="panel-header">
+              <div className="panel-title">
+                <Code2 size={16} />
+
+                <span>Code Editor</span>
+              </div>
+
+              <button
+                className="icon-button"
+                title={
+                  panelMode === 'editor'
+                    ? 'Restore split workspace'
+                    : 'Maximize editor'
+                }
+                aria-label="Toggle editor maximization"
+                onClick={() =>
+                  togglePanel('editor')
+                }
+              >
+                {panelMode === 'editor' ? (
+                  <Minimize2 size={16} />
+                ) : (
+                  <Maximize2 size={16} />
+                )}
+              </button>
+            </div>
+
+            {/* Editor tabs */}
+
+            <div className="editor-tabs">
+              <div className="editor-tab">
+                <span className="python-icon">
+                  Py
+                </span>
+
+                main.py
+              </div>
+            </div>
+
+            {/* Monaco Editor */}
+
+            <CodeEditor
+              code={code}
+              onChange={updateCode}
+              readOnly={isExecuting}
+            />
+
+            {/* Output console */}
+
+            <div className="console">
+              <button
+                className="console-header"
+                aria-expanded={showConsole}
+                onClick={() =>
+                  setShowConsole(
+                    (current) => !current,
+                  )
+                }
+              >
+                <Terminal size={15} />
+
+                Output Console
+
+                <span className="console-toggle">
+                  {showConsole ? 'âˆ’' : '+'}
+                </span>
+              </button>
+
+              {showConsole && (
+                <div
+                  className="console-content"
+                  aria-live="polite"
+                >
+                  {/* Execution loading state */}
+
+                  {isExecuting && (
+                    <div className="console-loading">
+                      <LoaderCircle
+                        size={14}
+                        className="loading-spinner"
+                      />
+
+                      <span className="muted">
+                        {status === 'loading_trace'
+                          ? 'Loading execution trace...'
+                          : `Execution: ${status.replaceAll('_', ' ')}...`}
+                      </span>
+                    </div>
+                  )}
+
+                  {/* Standard output */}
+
+                  {job?.stdout && (
+                    <pre className="console-stdout">
+                      {job.stdout}
+                    </pre>
+                  )}
+
+                  {/* Standard error */}
+
+                  {job?.stderr && (
+                    <pre className="console-stderr">
+                      {job.stderr}
+                    </pre>
+                  )}
+
+                  {/* API or execution errors */}
+
+                  {error && (
+                    <pre className="console-stderr">
+                      {error}
+                    </pre>
+                  )}
+
+                  {/* Structured Python error */}
+
+                  {trace?.error && (
+                    <pre className="console-stderr">
+                      {trace.error.type}:{' '}
+                      {trace.error.message}
+                    </pre>
+                  )}
+
+                  {/* Output truncation warnings */}
+
+                  {job?.stdout_truncated && (
+                    <div className="muted">
+                      Standard output was truncated.
+                    </div>
+                  )}
+
+                  {job?.stderr_truncated && (
+                    <div className="muted">
+                      Standard error was truncated.
+                    </div>
+                  )}
+
+                  {/* Execution metadata */}
+
+                  {job && !isExecuting && (
+                    <div className="console-meta">
+                      Exit code: {job.exit_code}
+
+                      {' Â· '}
+
+                      Duration: {job.duration_ms} ms
+
+                      {' Â· '}
+
+                      Steps: {trace?.events.length ?? 0}
+                    </div>
+                  )}
+
+                  {/* Successful execution without output */}
+
+                  {job &&
+                    !isExecuting &&
+                    job.status === 'completed' &&
+                    !job.stdout &&
+                    !job.stderr && (
+                      <span className="muted">
+                        Execution completed without output.
+                      </span>
+                    )}
+
+                  {/* Initial empty state */}
+
+                  {!job &&
+                    !error &&
+                    !isExecuting && (
+                      <span className="muted">
+                        Execution output will appear here.
+                      </span>
+                    )}
+                </div>
+              )}
+            </div>
+          </section>
+        )}
+
+        {/* Draggable divider */}
+
+        {panelMode === 'split' && (
+          <div
+            className="resize-handle"
+            role="separator"
+            aria-label="Resize workspace panels"
+            aria-orientation="vertical"
+            aria-valuemin={25}
+            aria-valuemax={75}
+            aria-valuenow={Math.round(split)}
+            tabIndex={0}
+            onKeyDown={(event) => {
+              if (event.key === 'ArrowLeft') {
+                event.preventDefault()
+
+                setSplit((value) =>
+                  Math.max(25, value - 5),
+                )
+              }
+
+              if (event.key === 'ArrowRight') {
+                event.preventDefault()
+
+                setSplit((value) =>
+                  Math.min(75, value + 5),
+                )
+              }
+            }}
+            onPointerDown={(event) => {
+              event.preventDefault()
+
+              event.currentTarget.setPointerCapture(
+                event.pointerId,
+              )
+            }}
+            onPointerMove={resize}
+            onPointerUp={(event) => {
+              if (
+                event.currentTarget.hasPointerCapture(
+                  event.pointerId,
+                )
+              ) {
+                event.currentTarget.releasePointerCapture(
+                  event.pointerId,
+                )
+              }
+            }}
+            onPointerCancel={(event) => {
+              if (
+                event.currentTarget.hasPointerCapture(
+                  event.pointerId,
+                )
+              ) {
+                event.currentTarget.releasePointerCapture(
+                  event.pointerId,
+                )
+              }
+            }}
+          >
+            <GripVertical size={14} />
+          </div>
+        )}
+
+        {/* Right panel: Visualization */}
+
+        {panelMode !== 'editor' && (
+          <section className="workspace-panel visualization-section">
+            <div className="panel-header">
+              <div className="panel-title">
+                <Workflow size={16} />
+
+                <span>Visualization</span>
+              </div>
+
+              <button
+                className="icon-button"
+                title={
+                  panelMode === 'visualization'
+                    ? 'Restore split workspace'
+                    : 'Maximize visualization'
+                }
+                aria-label="Toggle visualization maximization"
+                onClick={() =>
+                  togglePanel('visualization')
+                }
+              >
+                {panelMode === 'visualization' ? (
+                  <Minimize2 size={16} />
+                ) : (
+                  <Maximize2 size={16} />
+                )}
+              </button>
+            </div>
+
+            <VisualizationPanel />
+          </section>
+        )}
+      </main>
+
+      {/* Bottom status bar */}
+
+      <footer className="status-bar">
+        <div
+          className="status-item"
+          role="status"
+        >
+          <span
+            className={`status-dot status-dot-${status}`}
+          />
+
+          <span>
+            {status === 'idle'
+              ? 'Workspace ready'
+              : status.replaceAll('_', ' ')}
+          </span>
+
+          {job && !isExecuting && (
+            <span>
+              {job.duration_ms} ms
+            </span>
+          )}
+        </div>
+
+        <div className="status-right">
+          <span>Python</span>
+
+          <span>UTF-8</span>
+
+          <span>Spaces: 4</span>
+
+          <span>
+            {code.split('\n').length} lines
+          </span>
+        </div>
+      </footer>
+    </div>
+  )
+}
+
+========== frontend/src/components/playback/PlaybackControls.tsx ==========
+
+
+import {
+  Play,
+  Pause,
+  SkipBack,
+  SkipForward,
+  ChevronLeft,
+  ChevronRight,
+} from 'lucide-react'
+
+import {
+  usePlayback,
+} from '../../hooks/usePlayback'
+
+export default function PlaybackControls() {
+  const {
+    isPlaying,
+    speed,
+    setSpeed,
+
+    currentStep,
+    totalSteps,
+
+    togglePlayback,
+    seek,
+    restart,
+    next,
+    previous,
+    finish,
+  } = usePlayback()
+
+  const hasSteps = totalSteps > 0
+
+  const isFirst =
+    currentStep === 0
+
+  const isLast =
+    currentStep >= totalSteps - 1
+
+  return (
+    <div className="playback-panel">
+      <div className="playback-progress">
+        <span>
+          Step {hasSteps ? currentStep + 1 : 0}
+          {' of '}
+          {totalSteps}
+        </span>
+
+        <span>
+          {hasSteps
+            ? Math.round(
+                ((currentStep + 1) /
+                  totalSteps) *
+                  100,
+              )
+            : 0}
+          %
+        </span>
+      </div>
+
+      <input
+        className="playback-slider"
+        type="range"
+        aria-label="Execution progress"
+        min={0}
+        max={Math.max(0, totalSteps - 1)}
+        value={currentStep}
+        disabled={!hasSteps}
+        onChange={(event) =>
+          seek(Number(event.target.value))
+        }
+      />
+
+      <div className="playback-actions">
+        <div className="playback-buttons">
+          <button
+            className="icon-button"
+            title="Restart"
+            aria-label="Restart"
+            disabled={!hasSteps}
+            onClick={restart}
+          >
+            <SkipBack size={17} />
+          </button>
+
+          <button
+            className="icon-button"
+            title="Previous step"
+            aria-label="Previous step"
+            disabled={!hasSteps || isFirst}
+            onClick={previous}
+          >
+            <ChevronLeft size={22} />
+          </button>
+
+          <button
+            className="playback-play"
+            title={isPlaying ? 'Pause' : 'Play'}
+            aria-label={
+              isPlaying ? 'Pause' : 'Play'
+            }
+            disabled={totalSteps < 2}
+            onClick={togglePlayback}
+          >
+            {isPlaying ? (
+              <Pause
+                size={20}
+                fill="currentColor"
+              />
+            ) : (
+              <Play
+                size={20}
+                fill="currentColor"
+              />
+            )}
+          </button>
+
+          <button
+            className="icon-button"
+            title="Next step"
+            aria-label="Next step"
+            disabled={!hasSteps || isLast}
+            onClick={next}
+          >
+            <ChevronRight size={22} />
+          </button>
+
+          <button
+            className="icon-button"
+            title="Last step"
+            aria-label="Last step"
+            disabled={!hasSteps || isLast}
+            onClick={finish}
+          >
+            <SkipForward size={17} />
+          </button>
+        </div>
+
+        <select
+          className="playback-speed"
+          aria-label="Playback speed"
+          value={speed}
+          onChange={(event) =>
+            setSpeed(Number(event.target.value))
+          }
+        >
+          <option value={0.25}>0.25x</option>
+          <option value={0.5}>0.5x</option>
+          <option value={1}>1x</option>
+          <option value={1.5}>1.5x</option>
+          <option value={2}>2x</option>
+          <option value={4}>4x</option>
+        </select>
+      </div>
+    </div>
+  )
+}
+
+========== frontend/src/store/executionStore.ts ==========
+
+
+import { create } from 'zustand'
+
+import {
+  executeCode,
+  getJob,
+  getTrace,
+} from '../services/api'
+
+import {
+  subscribeToJob,
+} from '../services/websocket'
+
+import {
+  isTerminalStatus,
+} from '../types/execution'
+
+import type {
+  ExecutionStatus,
+  Job,
+  TraceResult,
+} from '../types/execution'
+
+interface ExecutionState {
+  status: ExecutionStatus
+  jobId: string | null
+  job: Job | null
+  trace: TraceResult | null
+  error: string | null
+  currentStep: number
+  executedCode: string
+  isExecuting: boolean
+}
+
+interface ExecutionStore extends ExecutionState {
+  run: (code: string) => Promise<void>
+  reset: () => void
+  setStep: (step: number) => void
+  nextStep: () => void
+  previousStep: () => void
+}
+
+const initialState: ExecutionState = {
+  status: 'idle',
+  jobId: null,
+  job: null,
+  trace: null,
+  error: null,
+  currentStep: 0,
+  executedCode: '',
+  isExecuting: false,
+}
+
+let controller: AbortController | null = null
+
+let unsubscribe: (() => void) | null = null
+
+let pollTimer: ReturnType<typeof setTimeout> | null = null
+
+function cleanup() {
+  controller?.abort()
+  controller = null
+
+  unsubscribe?.()
+  unsubscribe = null
+
+  if (pollTimer !== null) {
+    clearTimeout(pollTimer)
+    pollTimer = null
+  }
+}
+
+export const useExecutionStore = create<ExecutionStore>(
+  (set, get) => ({
+    ...initialState,
+
+    run: async (code: string) => {
+      if (get().isExecuting) return
+
+      if (!code.trim()) {
+        set({
+          status: 'error',
+          error: 'Please enter Python code.',
+        })
+
+        return
+      }
+
+      cleanup()
+
+      const activeController = new AbortController()
+
+      controller = activeController
+
+      const signal = activeController.signal
+
+      let finalizing = false
+
+      set({
+        ...initialState,
+        status: 'submitting',
+        executedCode: code,
+        isExecuting: true,
+      })
+
+      function handleError(error: unknown) {
+        if (signal.aborted) return
+
+        cleanup()
+
+        set({
+          status: 'error',
+          isExecuting: false,
+          error:
+            error instanceof Error
+              ? error.message
+              : 'Unexpected execution error.',
+        })
+      }
+
+      async function finalize(jobId: string) {
+        if (signal.aborted || finalizing) return
+
+        finalizing = true
+
+        unsubscribe?.()
+        unsubscribe = null
+
+        if (pollTimer !== null) {
+          clearTimeout(pollTimer)
+          pollTimer = null
+        }
+
+        try {
+          const job = await getJob(jobId, signal)
+
+          if (signal.aborted) return
+
+          set({
+            job,
+            status: 'loading_trace',
+          })
+
+          let trace: TraceResult | null = null
+          let traceError: string | null = null
+
+          if (job.trace_available) {
+            try {
+              trace = await getTrace(jobId, signal)
+            } catch (error) {
+              if (signal.aborted) return
+
+              traceError =
+                error instanceof Error
+                  ? error.message
+                  : 'Unable to retrieve execution trace.'
+            }
+          }
+
+          if (signal.aborted) return
+
+          cleanup()
+
+          set({
+            job,
+            trace,
+            status: job.status,
+            currentStep: 0,
+            isExecuting: false,
+            error: traceError ?? job.error ?? null,
+          })
+        } catch (error) {
+          handleError(error)
+        }
+      }
+
+      async function poll(jobId: string) {
+        if (signal.aborted || finalizing) return
+
+        try {
+          const job = await getJob(jobId, signal)
+
+          if (signal.aborted || finalizing) return
+
+          set({
+            job,
+            status: job.status,
+          })
+
+          if (isTerminalStatus(job.status)) {
+            await finalize(jobId)
+            return
+          }
+
+          pollTimer = setTimeout(() => {
+            void poll(jobId)
+          }, 500)
+        } catch (error) {
+          handleError(error)
+        }
+      }
+
+      try {
+        const response = await executeCode(
+          code,
+          'trace',
+          signal,
+        )
+
+        if (signal.aborted) return
+
+        const jobId = response.job_id
+
+        set({
+          jobId,
+          status: response.status,
+        })
+
+        if (isTerminalStatus(response.status)) {
+          await finalize(jobId)
+          return
+        }
+
+        try {
+          unsubscribe = subscribeToJob(jobId, {
+            onEvent: (event) => {
+              if (signal.aborted || finalizing) return
+
+              set({
+                status: event.status,
+              })
+
+              if (isTerminalStatus(event.status)) {
+                void finalize(jobId)
+              }
+            },
+
+            onFallback: () => {
+              void poll(jobId)
+            },
+          })
+        } catch {
+          void poll(jobId)
+        }
+      } catch (error) {
+        handleError(error)
+      }
+    },
+
+    reset: () => {
+      cleanup()
+
+      set({
+        ...initialState,
+      })
+    },
+
+    setStep: (step: number) => {
+      const count = get().trace?.events.length ?? 0
+
+      if (count === 0 || !Number.isFinite(step)) {
+        return
+      }
+
+      set({
+        currentStep: Math.max(
+          0,
+          Math.min(count - 1, Math.trunc(step)),
+        ),
+      })
+    },
+
+    nextStep: () => {
+      get().setStep(get().currentStep + 1)
+    },
+
+    previousStep: () => {
+      get().setStep(get().currentStep - 1)
+    },
+  }),
+)
+
+========== frontend/src/services/api.ts ==========
+
+
+import type {
+  ExecuteResponse,
+  ExecutionMode,
+  Job,
+  TraceResult,
+} from '../types/execution'
+
+const API_BASE = '/api'
+
+async function request<T>(
+  path: string,
+  options?: RequestInit,
+): Promise<T> {
+  const response = await fetch(
+    `${API_BASE}${path}`,
+    options,
+  )
+
+  if (!response.ok) {
+    const message = await response.text()
+
+    throw new Error(
+      message.trim() ||
+      `Request failed: HTTP ${response.status}`,
+    )
+  }
+
+  return response.json() as Promise<T>
+}
+
+export async function executeCode(
+  code: string,
+  mode: ExecutionMode = 'trace',
+  signal?: AbortSignal,
+): Promise<ExecuteResponse> {
+  return request<ExecuteResponse>('/execute', {
+    method: 'POST',
+
+    headers: {
+      'Content-Type': 'application/json',
+    },
+
+    body: JSON.stringify({
+      code,
+      mode,
+    }),
+
+    signal,
+  })
+}
+
+export async function getJob(
+  jobId: string,
+  signal?: AbortSignal,
+): Promise<Job> {
+  return request<Job>(
+    `/jobs/${encodeURIComponent(jobId)}`,
+    { signal },
+  )
+}
+
+export async function getTrace(
+  jobId: string,
+  signal?: AbortSignal,
+): Promise<TraceResult> {
+  return request<TraceResult>(
+    `/jobs/${encodeURIComponent(jobId)}/trace`,
+    { signal },
+  )
+}
+
+export async function checkHealth(): Promise<boolean> {
+  try {
+    const response = await fetch('/api/health')
+    return response.ok
+  } catch {
+    return false
+  }
+}
+
+========== frontend/src/services/websocket.ts ==========
+
+import { isTerminalStatus } from '../types/execution'
+
+import type {
+  JobEvent,
+  JobStatus,
+} from '../types/execution'
+
+interface WebSocketCallbacks {
+  onEvent: (event: JobEvent) => void
+  onFallback: () => void
+}
+
+const CONNECTION_TIMEOUT_MS = 5000
+const EVENT_TIMEOUT_MS = 15000
+
+const VALID_STATUSES = new Set<JobStatus>([
+  'queued',
+  'running',
+  'completed',
+  'failed',
+  'timed_out',
+  'limit_reached',
+])
+
+export function subscribeToJob(
+  jobId: string,
+  callbacks: WebSocketCallbacks,
+): () => void {
+  // Use secure WebSocket when HTTPS is enabled
+
+  const protocol =
+    window.location.protocol === 'https:'
+      ? 'wss:'
+      : 'ws:'
+
+  // Same-origin WebSocket through Vite proxy
+
+  const url =
+    `${protocol}//${window.location.host}` +
+    `/ws/jobs/${encodeURIComponent(jobId)}`
+
+  const socket = new WebSocket(url)
+
+  let disposed = false
+  let terminalReceived = false
+  let fallbackStarted = false
+
+  let connectionTimer: number | null = null
+  let eventTimer: number | null = null
+
+  // Clear all active timers
+
+  function clearTimers() {
+    if (connectionTimer !== null) {
+      window.clearTimeout(connectionTimer)
+
+      connectionTimer = null
+    }
+
+    if (eventTimer !== null) {
+      window.clearTimeout(eventTimer)
+
+      eventTimer = null
+    }
+  }
+
+  // Safely close the WebSocket
+
+  function closeSocket() {
+    if (
+      socket.readyState === WebSocket.OPEN ||
+      socket.readyState === WebSocket.CONNECTING
+    ) {
+      socket.close()
+    }
+  }
+
+  // Switch to REST polling
+
+  function fallback() {
+    if (
+      disposed ||
+      terminalReceived ||
+      fallbackStarted
+    ) {
+      return
+    }
+
+    fallbackStarted = true
+
+    clearTimers()
+    closeSocket()
+
+    callbacks.onFallback()
+  }
+
+  // Detect inactive connections
+
+  function restartEventTimer() {
+    if (eventTimer !== null) {
+      window.clearTimeout(eventTimer)
+    }
+
+    eventTimer = window.setTimeout(() => {
+      fallback()
+    }, EVENT_TIMEOUT_MS)
+  }
+
+  // Connection timeout
+
+  connectionTimer = window.setTimeout(() => {
+    fallback()
+  }, CONNECTION_TIMEOUT_MS)
+
+  // Connection established
+
+  socket.onopen = () => {
+    if (disposed || fallbackStarted) {
+      closeSocket()
+      return
+    }
+
+    if (connectionTimer !== null) {
+      window.clearTimeout(connectionTimer)
+
+      connectionTimer = null
+    }
+
+    restartEventTimer()
+  }
+
+  // Receive job events
+
+  socket.onmessage = (message) => {
+    if (
+      disposed ||
+      fallbackStarted ||
+      terminalReceived
+    ) {
+      return
+    }
+
+    let event: JobEvent
+
+    try {
+      event = JSON.parse(
+        message.data,
+      ) as JobEvent
+    } catch {
+      fallback()
+      return
+    }
+
+    // Validate event type and job identity
+
+    if (
+      !event ||
+      event.type !== 'job_updated' ||
+      event.job_id !== jobId ||
+      !VALID_STATUSES.has(event.status)
+    ) {
+      return
+    }
+
+    restartEventTimer()
+
+    // Terminal execution state
+
+    if (isTerminalStatus(event.status)) {
+      terminalReceived = true
+
+      clearTimers()
+    }
+
+    // Forward event to Zustand store
+
+    callbacks.onEvent(event)
+  }
+
+  // Connection error
+
+  socket.onerror = () => {
+    fallback()
+  }
+
+  // Connection closed
+
+  socket.onclose = () => {
+    clearTimers()
+
+    if (
+      !disposed &&
+      !terminalReceived
+    ) {
+      fallback()
+    }
+  }
+
+  // Subscription cleanup
+
+  return () => {
+    if (disposed) return
+
+    disposed = true
+
+    clearTimers()
+
+    socket.onopen = null
+    socket.onmessage = null
+    socket.onerror = null
+    socket.onclose = null
+
+    closeSocket()
+  }
+}
+
+========== frontend/src/App.css ==========
+
+.counter {
+  font-size: 16px;
+  padding: 5px 10px;
+  border-radius: 5px;
+  color: var(--accent);
+  background: var(--accent-bg);
+  border: 2px solid transparent;
+  transition: border-color 0.3s;
+  margin-bottom: 24px;
+
+  &:hover {
+    border-color: var(--accent-border);
+  }
+  &:focus-visible {
+    outline: 2px solid var(--accent);
+    outline-offset: 2px;
+  }
+}
+
+.hero {
+  position: relative;
+
+  .base,
+  .framework,
+  .vite {
+    inset-inline: 0;
+    margin: 0 auto;
+  }
+
+  .base {
+    width: 170px;
+    position: relative;
+    z-index: 0;
+  }
+
+  .framework,
+  .vite {
+    position: absolute;
+  }
+
+  .framework {
+    z-index: 1;
+    top: 34px;
+    height: 28px;
+    transform: perspective(2000px) rotateZ(300deg) rotateX(44deg) rotateY(39deg)
+      scale(1.4);
+  }
+
+  .vite {
+    z-index: 0;
+    top: 107px;
+    height: 26px;
+    width: auto;
+    transform: perspective(2000px) rotateZ(300deg) rotateX(40deg) rotateY(39deg)
+      scale(0.8);
+  }
+}
+
+#center {
+  display: flex;
+  flex-direction: column;
+  gap: 25px;
+  place-content: center;
+  place-items: center;
+  flex-grow: 1;
+
+  @media (max-width: 1024px) {
+    padding: 32px 20px 24px;
+    gap: 18px;
+  }
+}
+
+#next-steps {
+  display: flex;
+  border-top: 1px solid var(--border);
+  text-align: left;
+
+  & > div {
+    flex: 1 1 0;
+    padding: 32px;
+    @media (max-width: 1024px) {
+      padding: 24px 20px;
+    }
+  }
+
+  .icon {
+    margin-bottom: 16px;
+    width: 22px;
+    height: 22px;
+  }
+
+  @media (max-width: 1024px) {
+    flex-direction: column;
+    text-align: center;
+  }
+}
+
+#docs {
+  border-right: 1px solid var(--border);
+
+  @media (max-width: 1024px) {
+    border-right: none;
+    border-bottom: 1px solid var(--border);
+  }
+}
+
+#next-steps ul {
+  list-style: none;
+  padding: 0;
+  display: flex;
+  gap: 8px;
+  margin: 32px 0 0;
+
+  .logo {
+    height: 18px;
+  }
+
+  a {
+    color: var(--text-h);
+    font-size: 16px;
+    border-radius: 6px;
+    background: var(--social-bg);
+    display: flex;
+    padding: 6px 12px;
+    align-items: center;
+    gap: 8px;
+    text-decoration: none;
+    transition: box-shadow 0.3s;
+
+    &:hover {
+      box-shadow: var(--shadow);
+    }
+    .button-icon {
+      height: 18px;
+      width: 18px;
+    }
+  }
+
+  @media (max-width: 1024px) {
+    margin-top: 20px;
+    flex-wrap: wrap;
+    justify-content: center;
+
+    li {
+      flex: 1 1 calc(50% - 8px);
+    }
+
+    a {
+      width: 100%;
+      justify-content: center;
+      box-sizing: border-box;
+    }
+  }
+}
+
+#spacer {
+  height: 88px;
+  border-top: 1px solid var(--border);
+  @media (max-width: 1024px) {
+    height: 48px;
+  }
+}
+
+.ticks {
+  position: relative;
+  width: 100%;
+
+  &::before,
+  &::after {
+    content: '';
+    position: absolute;
+    top: -4.5px;
+    border: 5px solid transparent;
+  }
+
+  &::before {
+    left: 0;
+    border-left-color: var(--border);
+  }
+  &::after {
+    right: 0;
+    border-right-color: var(--border);
+  }
+}
+
+========== frontend/package.json ==========
+
+{
+  "name": "frontend",
+  "private": true,
+  "version": "0.0.0",
+  "type": "module",
+  "scripts": {
+    "dev": "vite",
+    "build": "tsc -b && vite build",
+    "lint": "eslint .",
+    "preview": "vite preview"
+  },
+  "dependencies": {
+    "@monaco-editor/react": "^4.7.0",
+    "lucide-react": "^1.80.0",
+    "monaco-editor": "^0.58.0",
+    "react": "^19.3.1",
+    "react-dom": "^19.3.1",
+    "react-icons": "^5.7.0",
+    "react-resizable-panels": "^4.24.3",
+    "react-router-dom": "^6.30.6",
+    "zustand": "^5.1.0"
+  },
+  "devDependencies": {
+    "@eslint/js": "^10.0.1",
+    "@types/node": "^24.19.2",
+    "@types/react": "^19.3.0",
+    "@types/react-dom": "^19.3.0",
+    "@vitejs/plugin-react": "^6.1.2",
+    "eslint": "^10.14.0",
+    "eslint-plugin-react-hooks": "^7.1.1",
+    "eslint-plugin-react-refresh": "^0.5.7",
+    "globals": "^17.13.0",
+    "typescript": "~6.0.3",
+    "typescript-eslint": "^8.72.1",
+    "vite": "^8.3.6"
+  }
+}

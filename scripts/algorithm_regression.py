@@ -32,6 +32,20 @@ def cases(lang):
         return False
     yield 'linked_cycle',source(lang,body,helper),'1',cycle
 
+    def collection(kind, count):
+        return lambda es:any(o.get('type')==kind and o.get('collection_size')==count and len(o.get('attributes',{}))==count for e in es for o in e.get('objects',{}).values())
+    if java:
+        yield 'hash_map',source(lang,'java.util.HashMap<String,Integer> m=new java.util.HashMap<>();\nm.put("a",1);\nm.put("b",2);\nSystem.out.println(m.size());'),'2',collection('dict',2)
+        yield 'hash_set',source(lang,'java.util.HashSet<Integer> s=new java.util.HashSet<>();\ns.add(1);\ns.add(2);\nSystem.out.println(s.size());'),'2',collection('set',2)
+    if js:
+        yield 'map',source(lang,'let m=new Map();\nm.set("a",1);\nm.set("b",2);\nconsole.log(m.size);'),'2',collection('dict',2)
+        yield 'set',source(lang,'let s=new Set();\ns.add(1);\ns.add(2);\nconsole.log(s.size);'),'2',collection('set',2)
+    if lang=='cpp':
+        yield 'vector',source(lang,'std::vector<int> a;\na.push_back(1);\na.push_back(2);\nprintf("%d\\n",(int)a.size());','#include <vector>'),'2',collection('list',2)
+        yield 'heap',source(lang,'std::priority_queue<int> a;\na.push(1);\na.push(2);\nprintf("%d\\n",(int)a.size());','#include <queue>'),'2',collection('heap',2)
+    if lang in ('c','cpp'):
+        yield 'return_value',source(lang,out('twice(5)'),'int twice(int n){\nreturn n*2;\n}'),'10',lambda es:any(e.get('event')=='function_return' and e.get('function')=='twice' and e.get('return_value')==10 for e in es)
+
 def command(lang,local,tmp):
     if local:
         if lang=='python':return [sys.executable,str(ROOT/'internal/tracer/runner.py')]

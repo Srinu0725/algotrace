@@ -1,0 +1,1 @@
+Java Stack, Vector, PriorityQueue and ArrayDeque snapshots; boxed primitive collection values. C++ libstdc++ vector preview (experimental, GDB verification pending). Preserves user-validated return breakpoint approach. Java collection assertions executed locally; no Docker or browser validation. Map/Set for Java, other STL containers and semantic tracing remain pending.

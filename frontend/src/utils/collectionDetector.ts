@@ -14,6 +14,7 @@ export function detectCollections(event: TraceEvent, previous?: TraceEvent): Col
     if (!obj || obj.collection_size === undefined) continue
     const hint = Object.entries(event.references ?? {}).filter(([, target]) => target === id).map(([alias]) => views[alias]).find(v => typeof v === 'string')
     let type: CollectionVisualization['type'] | undefined
+    if (obj.type === 'stack' || obj.type === 'queue' || obj.type === 'heap') type = obj.type
     if (obj.type === 'dict') type = hint === 'graph' ? 'graph' : 'map'
     if (obj.type === 'set' || obj.type === 'frozenset') type = 'set'
     if (obj.type === 'deque') type = hint === 'queue' || hint === 'stack' ? hint : 'deque'

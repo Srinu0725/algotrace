@@ -1,0 +1,4 @@
+# Algorithm regression checkpoint
+Run `python scripts/algorithm_regression.py` after building the three existing tracer images. The suite checks output and trace evidence for bubble sort, binary search, Fibonacci recursion and cyclic linked lists in five languages. Use `--language cpp` to isolate a runtime, or `--local` for trusted fixtures in Python, JavaScript and Java without Docker. Local mode requires Node 22 and a JDK. Do not use local mode for untrusted code.
+
+Verified locally: 12/12 cases across Python, JavaScript and Java. Eight C/C++ cases require Docker/GDB and are not verified here. CI runs all 20 cases. These tests do not establish browser rendering, complete algorithm coverage, exact read/comparison semantics or production security. No runtime implementation changes in this checkpoint.

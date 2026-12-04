@@ -2189,3 +2189,7 @@ button:focus-visible,
 .recursion-node-status { font-size: 12px; }
 .auto-follow-button { display: inline-flex; align-items: center; gap: 6px; padding: 6px 10px; border: 1px solid #334155; border-radius: 6px; background: #161e2b; color: #94a3b8; cursor: pointer; }
 .auto-follow-button.active { color: #bfdbfe; border-color: #3b82f6; background: #172b49; }
+
+/* Smooth snapshot transitions; no fabricated element movement. */
+.array-cell { transition: background-color 160ms ease, border-color 160ms ease; }
+@media (prefers-reduced-motion: reduce) { .array-cell { transition: none; } }
