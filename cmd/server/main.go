@@ -95,6 +95,9 @@ func traceExecutorContext(ctx context.Context, language, code string) (jobs.Exec
 
 func main() {
 
+	if secret := os.Getenv("ALGOTRACE_SESSION_SECRET"); secret != "" && len(secret) < 32 {
+		log.Fatal("Session secret must be at least 32 characters")
+	}
 	manager := jobs.NewManager(100)
 	if dsn := os.Getenv("ALGOTRACE_DATABASE_URL"); dsn != "" {
 		var err error
@@ -224,6 +227,7 @@ func main() {
 		)
 	}
 
+	manager.ClosePersistence()
 	log.Println("AlgoTrace shutdown complete")
 }
 
@@ -421,6 +425,7 @@ func executeHandler(
 		now := time.Now()
 
 		job := jobs.Job{
+			Owner:     owner(r),
 			ID:        uuid.NewString(),
 			Language:  req.Language,
 			Code:      req.Code,
@@ -687,5 +692,9 @@ func newRoutes(
 }
 
 func newHandler(manager *jobs.Manager) http.Handler {
-	return protectAPI(limitExecutions(newRoutes(manager)))
+	var h http.Handler = newRoutes(manager)
+	if secret := os.Getenv("ALGOTRACE_SESSION_SECRET"); secret != "" {
+		h = sessionAPI(manager, secret, os.Getenv("ALGOTRACE_SECURE_COOKIE") == "1", h)
+	}
+	return protectAPI(limitExecutions(h))
 }

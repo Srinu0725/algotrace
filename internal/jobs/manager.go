@@ -50,6 +50,7 @@ const (
 
 type Job struct {
 	Context         context.Context `json:"-"`
+	Owner           string          `json:"owner,omitempty"`
 	ID              string          `json:"id"`
 	Language        string          `json:"language,omitempty"`
 	Code            string          `json:"code"`
@@ -211,6 +212,7 @@ func (m *Manager) Submit(j Job) error {
 	// Only accept submission-related fields.
 	// Execution metadata is initialized by the manager.
 	j = Job{
+		Owner:     j.Owner,
 		ID:        j.ID,
 		Language:  j.Language,
 		Code:      j.Code,

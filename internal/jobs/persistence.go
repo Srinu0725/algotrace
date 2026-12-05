@@ -5,6 +5,8 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"github.com/jackc/pgx/v5"
+	"github.com/jackc/pgx/v5/pgxpool"
 	"os"
 	"os/exec"
 	"sort"
@@ -13,12 +15,24 @@ import (
 )
 
 // PostgreSQL adapter uses psql with stdin SQL and hex-encoded JSON values.
-// No shell interpolation or additional Go dependencies are required.
-type postgresStore struct{ dsn string }
+// Native pgx pooling is used for explicit DSNs; compose is a legacy local fallback.
+type postgresStore struct {
+	dsn  string
+	pool *pgxpool.Pool
+}
 
 func (p *postgresStore) query(sql string) ([]byte, error) {
 	ctx, cancel := context.WithTimeout(context.Background(), 5*time.Second)
 	defer cancel()
+	if p.pool != nil {
+		if strings.HasPrefix(strings.TrimSpace(sql), "SELECT") {
+			var result []byte
+			err := p.pool.QueryRow(ctx, sql).Scan(&result)
+			return result, err
+		}
+		_, err := p.pool.Exec(ctx, sql, pgx.QueryExecModeSimpleProtocol)
+		return nil, err
+	}
 	cmd := exec.CommandContext(ctx, "psql", "-X", "-qAt", "-v", "ON_ERROR_STOP=1")
 	if p.dsn == "compose" {
 		cmd = exec.CommandContext(ctx, "docker", "compose", "exec", "-T", "postgres", "psql", "-U", "algotrace", "-d", "algotrace", "-X", "-qAt", "-v", "ON_ERROR_STOP=1")
@@ -49,8 +63,24 @@ func (p *postgresStore) save(j Job, trace []byte) error {
 func NewPersistentManager(queueSize int, dsn string) (*Manager, error) {
 	m := NewManager(queueSize)
 	p := &postgresStore{dsn: dsn}
+	if dsn != "compose" {
+		ctx, cancel := context.WithTimeout(context.Background(), 5*time.Second)
+		defer cancel()
+		pool, err := pgxpool.New(ctx, dsn)
+		if err != nil {
+			return nil, err
+		}
+		p.pool = pool
+		if err = pool.Ping(ctx); err != nil {
+			pool.Close()
+			return nil, err
+		}
+	}
 	_, err := p.query(`CREATE TABLE IF NOT EXISTS algotrace_jobs(id text PRIMARY KEY,job jsonb NOT NULL,trace jsonb,updated_at timestamptz NOT NULL); CREATE INDEX IF NOT EXISTS algotrace_jobs_updated ON algotrace_jobs(updated_at); DELETE FROM algotrace_jobs WHERE updated_at < now()-interval '7 days'; UPDATE algotrace_jobs SET job=job || jsonb_build_object('status','failed','error','Server restarted before execution finished','updated_at',now()),updated_at=now() WHERE job->>'status' IN ('queued','running');`)
 	if err != nil {
+		if p.pool != nil {
+			p.pool.Close()
+		}
 		return nil, err
 	}
 	m.persistence = p
@@ -107,4 +137,39 @@ func (m *Manager) History(ids []string) []Job {
 	}
 	sort.Slice(out, func(i, j int) bool { return out[i].CreatedAt.After(out[j].CreatedAt) })
 	return out
+}
+
+// OwnedHistory returns at most twenty jobs for an authenticated browser session.
+func (m *Manager) OwnedHistory(owner string) ([]Job, error) {
+	out := make([]Job, 0)
+	if owner == "" {
+		return out, errors.New("missing owner")
+	}
+	if m.persistence != nil {
+		b, _ := json.Marshal(owner)
+		raw, err := m.persistence.query(fmt.Sprintf(`SELECT COALESCE(jsonb_agg(job ORDER BY updated_at DESC),'[]'::jsonb) FROM (SELECT job,updated_at FROM algotrace_jobs WHERE job->>'owner'=(%s #>> '{}') ORDER BY updated_at DESC LIMIT 20) s;`, sqlJSON(b)))
+		if err != nil {
+			return nil, err
+		}
+		err = json.Unmarshal(raw, &out)
+		return out, err
+	}
+	m.mu.RLock()
+	for _, j := range m.store {
+		if j.Owner == owner {
+			out = append(out, j)
+		}
+	}
+	m.mu.RUnlock()
+	sort.Slice(out, func(i, j int) bool { return out[i].CreatedAt.After(out[j].CreatedAt) })
+	if len(out) > 20 {
+		out = out[:20]
+	}
+	return out, nil
+}
+
+func (m *Manager) ClosePersistence() {
+	if m.persistence != nil && m.persistence.pool != nil {
+		m.persistence.pool.Close()
+	}
 }
