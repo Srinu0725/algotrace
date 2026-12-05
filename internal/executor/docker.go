@@ -170,13 +170,19 @@ func dockerArguments(
 	args := []string{
 		"run",
 		"--name", containerName,
+		"--label=io.algotrace.execution=true",
+		"--pull=never",
+		"--log-driver=none",
+		"--memory-swap=128m",
+		"--ulimit=nofile=256:256",
+		"--ulimit=core=0:0",
 		"-i",
 		"--network=none",
 		"--memory=128m",
 		"--cpus=0.5",
 		"--pids-limit=64",
 		"--read-only",
-		"--tmpfs=/tmp:rw,noexec,nosuid,size=16m",
+		"--tmpfs=/tmp:rw,noexec,nosuid,nodev,size=16m",
 		"--user=65534:65534",
 		"--cap-drop=ALL",
 		"--security-opt=no-new-privileges",
@@ -187,6 +193,9 @@ func dockerArguments(
 		for i, a := range args {
 			if strings.HasPrefix(a, "--tmpfs=") {
 				args[i] = "--tmpfs=/tmp:rw,exec,nosuid,nodev,size=64m"
+			}
+			if a == "--memory-swap=128m" {
+				args[i] = "--memory-swap=512m"
 			}
 			if a == "--memory=128m" {
 				args[i] = "--memory=512m"

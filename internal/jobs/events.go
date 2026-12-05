@@ -1,6 +1,7 @@
 package jobs
 
 import (
+	"encoding/json"
 	"errors"
 	"sync"
 	"time"
@@ -97,6 +98,11 @@ func (m *Manager) Subscribe(
 
 	job, exists := m.store[jobID]
 
+	if !exists && m.persistence != nil {
+		if data, found := m.persistence.get(jobID, false); found {
+			exists = json.Unmarshal(data, &job) == nil && IsTerminalStatus(job.Status)
+		}
+	}
 	if !exists {
 		return nil, nil, ErrJobNotFound
 	}

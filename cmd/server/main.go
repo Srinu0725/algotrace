@@ -144,6 +144,7 @@ func main() {
 		syscall.SIGTERM,
 	)
 	defer stop()
+	go manager.Maintain(signalCtx)
 
 	serverErrors := make(chan error, 1)
 
@@ -644,6 +645,13 @@ func newRoutes(
 
 	mux := http.NewServeMux()
 
+	mux.HandleFunc("/metrics", func(w http.ResponseWriter, r *http.Request) {
+		if r.Method != http.MethodGet {
+			methodNotAllowed(w, http.MethodGet)
+			return
+		}
+		writeJSON(w, 200, manager.Stats())
+	})
 	mux.HandleFunc(
 		"/health",
 		healthHandler,
@@ -678,4 +686,6 @@ func newRoutes(
 	return mux
 }
 
-func newHandler(manager *jobs.Manager) http.Handler { return limitExecutions(newRoutes(manager)) }
+func newHandler(manager *jobs.Manager) http.Handler {
+	return protectAPI(limitExecutions(newRoutes(manager)))
+}

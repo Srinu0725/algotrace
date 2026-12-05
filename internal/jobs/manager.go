@@ -250,9 +250,8 @@ func (m *Manager) Submit(j Job) error {
 
 func (m *Manager) Get(id string) (Job, bool) {
 	m.mu.RLock()
-	defer m.mu.RUnlock()
-
 	j, ok := m.store[id]
+	m.mu.RUnlock()
 
 	if !ok && m.persistence != nil {
 		if data, found := m.persistence.get(id, false); found {

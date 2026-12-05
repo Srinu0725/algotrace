@@ -57,3 +57,4 @@ Thumbs.db
 # Generated test results
 /result.json
 /coverage.out
+/fib_trace.json

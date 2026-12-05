@@ -80,3 +80,7 @@ export async function checkHealth(): Promise<boolean> {
     return false
   }
 }
+
+export async function cancelJob(jobId: string): Promise<unknown> {
+  return request(`/jobs/${encodeURIComponent(jobId)}/cancel`, { method: 'POST' })
+}

@@ -1,3 +1,4 @@
+import { cancelJob } from '../../services/api'
 
 import { useEffect, useRef, useState } from 'react'
 import type { PointerEvent } from 'react'
@@ -98,6 +99,8 @@ export default function Workspace() {
     (state) => state.isExecuting,
   )
 
+  const activeJobId = useExecutionStore(state => state.jobId)
+  const [cancelling, setCancelling] = useState(false)
   const [libraryOpen,setLibraryOpen] = useState(false)
   const [notice,setNotice] = useState('')
   const [fontSize,setFontSize] = useState(() => Math.min(28,Math.max(10,Number(readPreference('font',15)) || 15)))
@@ -293,6 +296,7 @@ export default function Workspace() {
               ? 'Executing...'
               : 'Visualize'}
           </button>
+          {isExecuting && activeJobId && <button className="run-button" disabled={cancelling} onClick={async () => { setCancelling(true); try { await cancelJob(activeJobId) } catch (err) { setNotice(String(err)) } finally { setCancelling(false) } }}>{cancelling ? 'Cancelling...' : 'Cancel'}</button>}
         </div>
       </header>
 
