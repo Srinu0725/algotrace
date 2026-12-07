@@ -1,0 +1,31 @@
+name: Compose integration
+on: [push, pull_request, workflow_dispatch]
+permissions:
+  contents: read
+jobs:
+  integration:
+    runs-on: ubuntu-latest
+    timeout-minutes: 25
+    env:
+      ALGOTRACE_COMPOSE_DSN: postgresql://algotrace:local-dev-only@postgres:5432/algotrace?sslmode=disable
+      ALGOTRACE_SESSION_SECRET: ci-only-not-a-production-secret-123456789
+      ALGOTRACE_TEST_BASE: http://127.0.0.1:8090/api
+    steps:
+      - uses: actions/checkout@v4
+      - run: docker pull python:3.12-alpine && docker pull node:22-alpine
+      - run: docker build -t algotrace-python:dev internal/tracer
+      - run: docker build -t algotrace-javascript:dev internal/js-tracer
+      - run: docker build -t algotrace-compiled-tracer:dev internal/compiled-tracer
+      - run: docker build -t algotrace-compiled:dev -f internal/executor/Dockerfile.compiled internal/executor
+      - run: docker compose -f compose.yaml -f compose.integration.yaml up -d --build
+      - run: |
+          for i in $(seq 1 30); do
+            if curl -fsS http://127.0.0.1:8090/api/ready; then exit 0; fi
+            sleep 2
+          done
+          exit 1
+      - run: python3 scripts/session_smoke.py
+      - if: always()
+        run: docker compose -f compose.yaml -f compose.integration.yaml logs --tail=100
+      - if: always()
+        run: docker compose -f compose.yaml -f compose.integration.yaml down

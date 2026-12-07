@@ -67,7 +67,9 @@ export default function AdaptiveLayout({
             item.id !== focusedItem.id && pinned.includes(item.id),
           )]
         : []
-      : items
+      : activeId === 'recursion'
+        ? [...items].sort((a, b) => Number(b.id === 'recursion') - Number(a.id === 'recursion'))
+        : items
 
   function togglePin(id: string) {
     setPinned(current =>
@@ -138,7 +140,7 @@ export default function AdaptiveLayout({
       viewport.height * 0.6,
     )
 
-    if (visibleHeight >= requiredHeight && bounds.top >= viewport.top) {
+    if (visibleHeight >= requiredHeight && bounds.top >= viewport.top && activeId !== 'recursion') {
       return
     }
 
@@ -148,7 +150,7 @@ export default function AdaptiveLayout({
         container.scrollTop +
           bounds.top -
           viewport.top -
-          8,
+          12,
       ),
       behavior: 'auto',
     })

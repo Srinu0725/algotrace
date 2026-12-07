@@ -20,6 +20,22 @@ class TestTracer(unittest.TestCase):
     # BASIC EXECUTION
     # --------------------------------------------------
 
+    def test_main_guard_recursion(self):
+        from runner import execute
+        result = execute("""
+def recursive_sum(n):
+    if n == 1:
+        return 1
+    return n + recursive_sum(n - 1)
+if __name__ == "__main__":
+    print(recursive_sum(5))
+""")
+        self.assertEqual(result["status"], "completed")
+        self.assertEqual(result["stdout"], "15\n")
+        self.assertEqual([e["return_value"] for e in result["events"]
+                          if e["event"] == "function_return" and e["function"] == "recursive_sum"],
+                         [1, 3, 6, 10, 15])
+
     def test_normal_execution(self):
 
         result = trace_execution("""

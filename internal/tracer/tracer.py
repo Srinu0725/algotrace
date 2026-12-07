@@ -644,7 +644,10 @@ def trace_execution(code):
     # --------------------------------------------------
 
     execution_globals = {
-        "__builtins__": __builtins__
+        "__builtins__": __builtins__,
+        "__name__": "__main__",
+        "__file__": "<user_code>",
+        "__package__": None,
     }
 
     previous_trace = sys.gettrace()

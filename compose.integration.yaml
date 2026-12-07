@@ -1,0 +1,20 @@
+services:
+  backend:
+    build: .
+    environment:
+      ALGOTRACE_ADDR: 0.0.0.0:8080
+      ALGOTRACE_DATABASE_URL: ${ALGOTRACE_COMPOSE_DSN:?Set ALGOTRACE_COMPOSE_DSN}
+      ALGOTRACE_SESSION_SECRET: ${ALGOTRACE_SESSION_SECRET:?Set session secret}
+      ALGOTRACE_RECOVER_CONTAINERS: '1'
+    volumes:
+      - /var/run/docker.sock:/var/run/docker.sock
+    depends_on:
+      postgres:
+        condition: service_healthy
+    stop_grace_period: 60s
+  frontend:
+    build: ./frontend
+    ports:
+      - '127.0.0.1:8090:80'
+    depends_on:
+      - backend

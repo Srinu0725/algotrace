@@ -1,0 +1,11 @@
+# Private single-host deployment; do not expose arbitrary execution publicly.
+services:
+  backend:
+    environment:
+      ALGOTRACE_PRODUCTION: '1'
+      ALGOTRACE_SECURE_COOKIE: '1'
+    restart: unless-stopped
+  frontend:
+    restart: unless-stopped
+  postgres:
+    restart: unless-stopped

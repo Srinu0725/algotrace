@@ -21,6 +21,8 @@ def cases(lang):
     yield 'binary_search',source(lang,arr.replace('3,1,2','1,2,3')+'\n'+search+'\n'+out('found')),'2',lambda es:any(e.get('variables',{}).get('found')==2 for e in es)
     helper='def fib(n):\n if n<2:return n\n return fib(n-1)+fib(n-2)' if py else ('function ' if js else 'static int ' if java else 'int ')+('fib(n)' if js else 'fib(int n)')+'{\nif(n<2)return n;\nreturn fib(n-1)+fib(n-2);\n}'
     yield 'fibonacci',source(lang,out('fib(5)'),helper),'5',lambda es:sum(e.get('event')=='function_call' and e.get('function')=='fib' for e in es)>=10 and any(e.get('depth',0)>=3 for e in es)
+    if py:
+        yield 'main_guard_recursion', 'def recursive_sum(n):\n if n == 1: return 1\n return n + recursive_sum(n-1)\nif __name__ == "__main__":\n print(recursive_sum(5))', '15', lambda es: [e.get('return_value') for e in es if e.get('event')=='function_return' and e.get('function')=='recursive_sum']==[1,3,6,10,15]
     if py: body='class Node:\n def __init__(self,v):\n  self.value=v\n  self.next=None\na=Node(1)\nb=Node(2)\na.next=b\nb.next=a\nalias=a\nprint(alias.value)'; helper=''
     elif js: body='let a={value:1,next:null};\nlet b={value:2,next:null};\na.next=b;\nb.next=a;\nlet alias=a;\nconsole.log(alias.value);';helper=''
     elif java: helper='static class Node { int value; Node next; Node(int v){value=v;} }';body='Node a=new Node(1);\nNode b=new Node(2);\na.next=b;\nb.next=a;\nNode alias=a;\nSystem.out.println(alias.value);'

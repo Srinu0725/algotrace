@@ -1,6 +1,6 @@
 """Run with ALGOTRACE_SESSION_SECRET enabled on the local backend."""
-import http.cookiejar, json, urllib.request, urllib.error, time
-base='http://127.0.0.1:8080'
+import os, http.cookiejar, json, urllib.request, urllib.error, time
+base=os.environ.get('ALGOTRACE_TEST_BASE','http://127.0.0.1:8080')
 def client(): return urllib.request.build_opener(urllib.request.HTTPCookieProcessor(http.cookiejar.CookieJar()))
 def req(c,path,body=None):
     with c.open(urllib.request.Request(base+path,data=None if body is None else json.dumps(body).encode(),headers={'Content-Type':'application/json'}),timeout=15) as r:return json.load(r)

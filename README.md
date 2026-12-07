@@ -370,3 +370,6 @@ The current focus is integrating the concurrent Go execution backend with the co
 **Srinivas Teleti**
 
 GitHub: [Srinu0725](https://github.com/Srinu0725)
+
+## Release candidate
+See [RELEASE.md](RELEASE.md) for current verification and private deployment instructions. Earlier batch notes are historical.

@@ -24,7 +24,7 @@ func signature(secret, id string) string {
 // Anonymous browser sessions isolate jobs without requiring account registration.
 func sessionAPI(m *jobs.Manager, secret string, secure bool, next http.Handler) http.Handler {
 	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
-		if r.URL.Path == "/health" {
+		if r.URL.Path == "/health" || r.URL.Path == "/ready" {
 			next.ServeHTTP(w, r)
 			return
 		}

@@ -342,7 +342,7 @@ const timelineFrame = getTimelineFrame(
   )
 
   const activeId =
-      (recursiveActivity || recursiveTree.activeId !== null)
+      (recursiveActivity || recursiveTree.activeId !== null || (recursiveTree.nodes.length > 0 && currentStep === (trace?.events.length ?? 0) - 1))
         ? 'recursion'
         : items.find(
             item =>

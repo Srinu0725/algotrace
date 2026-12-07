@@ -10,6 +10,7 @@ import (
 	"net/http"
 	"os"
 	"os/signal"
+	"strconv"
 	"strings"
 	"syscall"
 	"time"
@@ -98,6 +99,23 @@ func main() {
 	if secret := os.Getenv("ALGOTRACE_SESSION_SECRET"); secret != "" && len(secret) < 32 {
 		log.Fatal("Session secret must be at least 32 characters")
 	}
+	if os.Getenv("ALGOTRACE_PRODUCTION") == "1" {
+		if len(os.Getenv("ALGOTRACE_SESSION_SECRET")) < 32 || os.Getenv("ALGOTRACE_SECURE_COOKIE") != "1" || os.Getenv("ALGOTRACE_DATABASE_URL") == "" || os.Getenv("ALGOTRACE_DATABASE_URL") == "compose" {
+			log.Fatal("Production requires native database DSN, session secret and secure cookies")
+		}
+	}
+	if os.Getenv("ALGOTRACE_RECOVER_CONTAINERS") == "1" || os.Getenv("ALGOTRACE_PRODUCTION") == "1" {
+		ctx, cancel := context.WithTimeout(context.Background(), 30*time.Second)
+		if os.Getenv("ALGOTRACE_RECOVER_CONTAINERS") == "1" {
+			if err := executor.RecoverContainers(ctx); err != nil {
+				log.Fatal(err)
+			}
+		}
+		if err := executor.CheckRuntime(ctx); err != nil {
+			log.Fatal("Execution images unavailable: ", err)
+		}
+		cancel()
+	}
 	manager := jobs.NewManager(100)
 	if dsn := os.Getenv("ALGOTRACE_DATABASE_URL"); dsn != "" {
 		var err error
@@ -108,6 +126,13 @@ func main() {
 	}
 
 	workerCount := 3
+	if raw := os.Getenv("ALGOTRACE_WORKERS"); raw != "" {
+		n, e := strconv.Atoi(raw)
+		if e != nil || n < 1 || n > 16 {
+			log.Fatal("ALGOTRACE_WORKERS must be 1–16")
+		}
+		workerCount = n
+	}
 
 	err := manager.StartLanguageWorkers(workerCount, func(job jobs.Job) (jobs.ExecutionResult, error) {
 		if job.Language == "" {
@@ -187,7 +212,7 @@ func main() {
 
 	shutdownCtx, cancel := context.WithTimeout(
 		context.Background(),
-		15*time.Second,
+		45*time.Second,
 	)
 	defer cancel()
 
@@ -213,6 +238,7 @@ func main() {
 		)
 	}
 
+	manager.CancelOutstanding()
 	if err := manager.Shutdown(shutdownCtx); err != nil {
 
 		log.Printf(
@@ -649,6 +675,19 @@ func newRoutes(
 ) http.Handler {
 
 	mux := http.NewServeMux()
+	mux.HandleFunc("/ready", func(w http.ResponseWriter, r *http.Request) {
+		if r.Method != http.MethodGet {
+			methodNotAllowed(w, http.MethodGet)
+			return
+		}
+		ctx, cancel := context.WithTimeout(r.Context(), 3*time.Second)
+		defer cancel()
+		if manager.CheckPersistence(ctx) != nil || executor.CheckRuntime(ctx) != nil {
+			http.Error(w, "Not ready", 503)
+			return
+		}
+		writeJSON(w, 200, map[string]string{"status": "ready"})
+	})
 
 	mux.HandleFunc("/metrics", func(w http.ResponseWriter, r *http.Request) {
 		if r.Method != http.MethodGet {

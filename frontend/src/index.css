@@ -2198,3 +2198,26 @@ button:focus-visible,
 .collection-entry-added { animation: collection-arrival 180ms ease-out; }
 .collection-entry-modified { transition: border-color 180ms ease; }
 @media (prefers-reduced-motion: reduce) { .collection-entry-added { animation: none; } .collection-entry-modified { transition: none; } }
+
+/* Release: fit small trees, center them, and expand focused recursion. */
+.recursion-canvas { height: clamp(260px, 48vh, 620px); max-height: none; }
+.recursion-canvas svg { margin-inline: auto; }
+.mode-focus .adaptive-grid:has(> .recursion-wide:only-child) { height: 100%; }
+.mode-focus .recursion-wide:only-child { display: flex; flex-direction: column; min-height: 0; height: 100%; }
+.mode-focus .recursion-wide:only-child .adaptive-card-body,
+.mode-focus .recursion-wide:only-child .recursion-card { display: flex; flex-direction: column; flex: 1; min-height: 0; }
+.mode-focus .recursion-wide:only-child .recursion-canvas { flex: 1; height: auto; min-height: 120px; }
+
+/* Fit recursion cards to the actual remaining workspace, not the browser height. */
+.adaptive-scroll { container-type: size; }
+.adaptive-card.recursion-wide:has(.recursion-canvas) { height: 100cqh; display: flex; flex-direction: column; min-height: 0; }
+.adaptive-card.recursion-wide .adaptive-card-header { flex-shrink: 0; padding: 4px 8px; }
+.adaptive-card.recursion-wide .adaptive-card-body,
+.adaptive-card.recursion-wide .recursion-card { display: flex; flex-direction: column; flex: 1 1 0; min-height: 0; padding: 4px; }
+.adaptive-card.recursion-wide .recursion-header { flex-shrink: 0; margin-bottom: 4px; gap: 4px; }
+.adaptive-card.recursion-wide .recursion-canvas { flex: 1 1 0; height: auto; min-height: 0; max-height: none; }
+.recursion-stage { display: grid; place-items: center; }
+.recursion-canvas svg { margin: 0; }
+.recursion-node-label { font-size: 15px; }
+.recursion-node-status { font-size: 14px; }
+.recursion-limit { flex-shrink: 0; margin: 2px 0; }

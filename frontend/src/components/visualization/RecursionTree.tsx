@@ -33,8 +33,8 @@ interface PositionedNode {
 const NODE_WIDTH = 220
 const NODE_HEIGHT = 68
 const HORIZONTAL_GAP = 32
-const VERTICAL_GAP = 55
-const PADDING = 30
+const VERTICAL_GAP = 24
+const PADDING = 12
 const MAX_VISIBLE_NODES = 250
 
 function createLayout(tree: CallTreeState) {
@@ -122,7 +122,8 @@ export default function RecursionTree({
   topology,
   follow = true,
 }: Props) {
-  const [zoom, setZoom] = useState(1)
+  const [manualZoom, setManualZoom] = useState<number | null>(null)
+  const [viewportSize, setViewportSize] = useState({ width: 0, height: 0 })
 
   const canvas = useRef<HTMLDivElement>(null)
   const layoutTree = topology ?? tree
@@ -135,19 +136,36 @@ export default function RecursionTree({
     })
     return { nodes, width: Math.max(320, ...nodes.map(n => n.x + NODE_WIDTH / 2 + PADDING)), height: Math.max(220, ...nodes.map(n => n.y + NODE_HEIGHT + PADDING)) }
   }, [fullLayout, tree])
+  const horizontal = layout.nodes.length > 1 && layout.nodes.every(({ node }) => node.children.length <= 1) && tree.roots.length === 1 && viewportSize.width > viewportSize.height * 2
+  const displayLayout = useMemo(() => {
+    if (!horizontal) return layout
+    const nodes = [...layout.nodes].sort((a, b) => a.y - b.y).map((item, i) => ({ ...item, x: PADDING + NODE_WIDTH / 2 + i * (NODE_WIDTH + HORIZONTAL_GAP), y: PADDING }))
+    return { nodes, width: PADDING * 2 + nodes.length * NODE_WIDTH + (nodes.length - 1) * HORIZONTAL_GAP, height: NODE_HEIGHT + PADDING * 2 }
+  }, [layout, horizontal])
+  const fitZoom = Math.max(0.05, Math.min(1, (viewportSize.width || displayLayout.width) / displayLayout.width, (viewportSize.height || displayLayout.height) / displayLayout.height))
+  const zoom = manualZoom ?? fitZoom
+  useLayoutEffect(() => {
+    const element = canvas.current
+    if (!element) return
+    const update = () => setViewportSize({ width: element.clientWidth, height: element.clientHeight })
+    update()
+    const observer = new ResizeObserver(update)
+    observer.observe(element)
+    return () => observer.disconnect()
+  }, [])
   useLayoutEffect(() => {
     const viewport = canvas.current
-    const active = layout.nodes.find(item => item.node.id === tree.activeId) ?? layout.nodes.find(item => item.node.id === tree.roots[0])
+    const active = displayLayout.nodes.find(item => item.node.id === tree.activeId) ?? displayLayout.nodes.find(item => item.node.id === tree.roots[0])
     if (!follow || !viewport || !active) return
-    const left = (active.x - NODE_WIDTH / 2) * zoom
-    const top = active.y * zoom
+    const left = (active.x - NODE_WIDTH / 2) * zoom + Math.max(0, (viewport.clientWidth - displayLayout.width * zoom) / 2)
+    const top = active.y * zoom + Math.max(0, (viewport.clientHeight - displayLayout.height * zoom) / 2)
     if (left < viewport.scrollLeft || left + NODE_WIDTH * zoom > viewport.scrollLeft + viewport.clientWidth || top < viewport.scrollTop || top + NODE_HEIGHT * zoom > viewport.scrollTop + viewport.clientHeight) {
       viewport.scrollTo({ left: Math.max(0, left - (viewport.clientWidth - NODE_WIDTH * zoom) / 2), top: Math.max(0, top - (viewport.clientHeight - NODE_HEIGHT * zoom) / 2) })
     }
-  }, [layout, tree.activeId, tree.roots, zoom, follow])
+  }, [displayLayout, tree.activeId, tree.roots, zoom, follow])
 
   const positions = new Map(
-    layout.nodes.map(item => [
+    displayLayout.nodes.map(item => [
       item.node.id,
       item,
     ]),
@@ -163,17 +181,16 @@ export default function RecursionTree({
         <div className="recursion-title">
           <Network size={18} />
 
-          <h3>Function Call Tree</h3>
+          <h3>{tree.nodes.length} calls · {tree.nodes.filter(node => node.status === 'returned').length} returned</h3>
         </div>
 
         <div className="recursion-zoom">
+          <button className="tree-fit-button" onClick={() => { setManualZoom(null); canvas.current?.scrollTo(0, 0) }}>Fit</button>
           <button
             className="icon-button"
             title="Zoom out"
             onClick={() =>
-              setZoom(value =>
-                Math.max(0.3, value - 0.15),
-              )
+              setManualZoom(Math.max(0.05, zoom - 0.15))
             }
           >
             <Minus size={15} />
@@ -185,9 +202,7 @@ export default function RecursionTree({
             className="icon-button"
             title="Zoom in"
             onClick={() =>
-              setZoom(value =>
-                Math.min(2, value + 0.15),
-              )
+              setManualZoom(Math.min(2, zoom + 0.15))
             }
           >
             <Plus size={15} />
@@ -196,39 +211,21 @@ export default function RecursionTree({
           <button
             className="icon-button"
             title="Reset zoom"
-            onClick={() => setZoom(1)}
+            onClick={() => setManualZoom(null)}
           >
             <RotateCcw size={15} />
           </button>
         </div>
       </div>
 
-      <div className="recursion-stats">
-        <span>{tree.nodes.length} calls</span>
-
-        <span>
-          {
-            tree.nodes.filter(
-              node => node.status === 'returned',
-            ).length
-          }{' '}
-          returned
-        </span>
-
-        <span>{tree.stack.length} active</span>
-      </div>
-
-      <div className="recursion-zoom">
-        <span className="tree-follow-label">Follow {follow ? 'on' : 'off'}</span>
-        <button className="tree-fit-button" onClick={() => { if (canvas.current) { const visible = layout.nodes; const w = Math.max(320, ...visible.map(n => n.x + NODE_WIDTH / 2 + PADDING)); const h = Math.max(220, ...visible.map(n => n.y + NODE_HEIGHT + PADDING)); setZoom(Math.max(0.05, Math.min(1, canvas.current.clientWidth / w, canvas.current.clientHeight / h))); canvas.current.scrollTo(0, 0) } }}>Fit visible calls</button>
-      </div>
       <div className="recursion-canvas" ref={canvas}>
+        <div className="recursion-stage" style={{ width: Math.max(viewportSize.width, displayLayout.width * zoom), height: Math.max(viewportSize.height, displayLayout.height * zoom) }}>
         <svg
-          width={layout.width * zoom}
-          height={layout.height * zoom}
-          viewBox={`0 0 ${layout.width} ${layout.height}`}
+          width={displayLayout.width * zoom}
+          height={displayLayout.height * zoom}
+          viewBox={`0 0 ${displayLayout.width} ${displayLayout.height}`}
         >
-          {layout.nodes.map(({ node, x, y }) => {
+          {displayLayout.nodes.map(({ node, x, y }) => {
             if (!node.parentId) return null
 
             const parent = positions.get(
@@ -244,7 +241,7 @@ export default function RecursionTree({
             return (
               <path
                 key={`edge-${node.id}`}
-                d={`
+                d={horizontal ? `M ${parent.x + NODE_WIDTH / 2} ${parent.y + NODE_HEIGHT / 2} H ${x - NODE_WIDTH / 2}` : `
                   M ${parent.x} ${startY}
                   C ${parent.x} ${middleY},
                     ${x} ${middleY},
@@ -259,7 +256,7 @@ export default function RecursionTree({
             )
           })}
 
-          {layout.nodes.map(({ node, x, y }) => {
+          {displayLayout.nodes.map(({ node, x, y }) => {
             const active =
               tree.activeId === node.id
 
@@ -337,6 +334,7 @@ export default function RecursionTree({
             )
           })}
         </svg>
+        </div>
       </div>
 
       {tree.nodes.length > MAX_VISIBLE_NODES && (
@@ -346,31 +344,6 @@ export default function RecursionTree({
         </p>
       )}
 
-      <div className="recursion-legend">
-        <span>
-          <i className="legend-current" />
-          Executing
-        </span>
-
-        <span>
-          <i className="legend-waiting" />
-          Waiting
-        </span>
-
-        <span>
-          <i className="legend-returned" />
-          Returned
-        </span>
-
-        <span>
-          <i className="legend-unwound" />
-          Exited
-        </span>
-      </div>
-
-      <p className="recursion-hint">
-        Click any function node to jump to its call step.
-      </p>
     </section>
   )
 }
