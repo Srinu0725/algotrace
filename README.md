@@ -7,7 +7,7 @@ AlgoTrace aims to bridge the gap between writing code and understanding how it e
 
 The project combines Go's concurrency capabilities with Python's runtime tracing and Docker-based execution isolation.
 
-## Features
+## Featuress
 
 ### Execution Backend
 
