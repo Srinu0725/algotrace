@@ -41,7 +41,7 @@ func newE2EHandler(t *testing.T) http.Handler {
 	if err := manager.StartWorkersWithTrace(
 		3,
 		runExecutor,
-		traceExecutor,
+		func(code string) (jobs.ExecutionResult, error) { return traceExecutor("python", code) },
 	); err != nil {
 		t.Fatal(err)
 	}

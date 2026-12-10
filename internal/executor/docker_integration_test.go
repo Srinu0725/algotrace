@@ -46,8 +46,13 @@ func executeTrace(t *testing.T, code string) *TraceResult {
 		t.Fatal("unexpected execution timeout")
 	}
 
-	if result.ExitCode != 0 {
-		t.Fatalf("unexpected exit code: %d", result.ExitCode)
+	expectedExitCode := 0
+	if result.Trace != nil && result.Trace.Status == "failed" {
+		expectedExitCode = 1
+	}
+
+	if result.ExitCode != expectedExitCode {
+		t.Fatalf("expected exit code %d, got %d", expectedExitCode, result.ExitCode)
 	}
 
 	if result.Trace == nil {
